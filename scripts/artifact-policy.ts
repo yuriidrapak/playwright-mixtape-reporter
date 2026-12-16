@@ -2,13 +2,32 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { gunzipSync } from 'node:zlib';
+import type { PackageMetadata } from './types.ts';
 
 const modules = [
+    'ai-local/index',
+    'ai-local/process',
+    'ai-vscode/index',
+    'ai-vscode/protocol',
     'colors',
     'controls',
     'diagnostics',
+    'demo',
+    'demo-data',
     'format',
     'index',
+    'integrations/analysis',
+    'integrations/config',
+    'integrations/coordinator',
+    'integrations/http',
+    'integrations/index',
+    'integrations/message',
+    'integrations/prompt',
+    'integrations/report',
+    'integrations/routing',
+    'integrations/slack',
+    'integrations/teams',
+    'integrations/types',
     'layout',
     'metrics',
     'metrics-monitor',
@@ -24,7 +43,6 @@ const modules = [
 export const expectedFiles = new Set([
     ...modules.flatMap((name) => [`dist/${name}.js`, `dist/${name}.d.ts`]),
     'package.json',
-    'demo.mjs',
     'README.md',
     'LICENSE',
     'CHANGELOG.md',
@@ -34,21 +52,21 @@ export const expectedFiles = new Set([
 
 // A deliberately restricted reader for this package's small, regular-file-only
 // npm tarballs. Reject extensions, links and paths rather than extracting them.
-export function readArchive(compressed) {
+export function readArchive(compressed: Uint8Array): Map<string, Buffer> {
     assert.ok(
         compressed.length < 500_000,
         'Compressed artifact exceeds budget',
     );
     const tar = gunzipSync(compressed, { maxOutputLength: 1_000_000 });
-    const files = new Map();
+    const files = new Map<string, Buffer>();
     let offset = 0;
     let size = 0;
-    const text = (header, start, length) =>
+    const text = (header: Buffer, start: number, length: number): string =>
         header
             .subarray(start, start + length)
             .toString('utf8')
             .replace(/\0.*$/s, '');
-    const octal = (header, start, length) => {
+    const octal = (header: Buffer, start: number, length: number): number => {
         const value = text(header, start, length).trim();
         assert.match(value, /^[0-7]+$/, 'Unsupported TAR number');
         return Number.parseInt(value, 8);
@@ -58,7 +76,7 @@ export function readArchive(compressed) {
         if (header.every((byte) => byte === 0)) break;
         let checksum = 0;
         for (let i = 0; i < 512; i++)
-            checksum += i >= 148 && i < 156 ? 32 : header[i];
+            checksum += i >= 148 && i < 156 ? 32 : header[i]!;
         assert.equal(checksum, octal(header, 148, 8), 'Invalid TAR checksum');
         assert.ok(
             header[156] === 0 || header[156] === 48,
@@ -96,7 +114,10 @@ export function readArchive(compressed) {
     return files;
 }
 
-export function validateFiles(files, version) {
+export function validateFiles(
+    files: ReadonlyMap<string, Uint8Array>,
+    version: string,
+): PackageMetadata {
     assert.deepEqual(
         new Set(files.keys()),
         expectedFiles,
@@ -125,7 +146,9 @@ export function validateFiles(files, version) {
             );
         }
     }
-    const metadata = JSON.parse(decoder.decode(files.get('package.json')));
+    const metadata = JSON.parse(
+        decoder.decode(files.get('package.json')),
+    ) as PackageMetadata;
     assert.equal(metadata.name, 'playwright-mixtape-reporter');
     assert.equal(metadata.version, version);
     assert.equal(metadata.license, 'MIT');
@@ -135,7 +158,7 @@ export function validateFiles(files, version) {
         'bundledDependencies',
         'bundleDependencies',
         'bin',
-    ])
+    ] as const)
         assert.ok(
             !metadata[field] || Object.keys(metadata[field]).length === 0,
             `Unexpected ${field}`,
@@ -160,7 +183,7 @@ export function validateFiles(files, version) {
     return metadata;
 }
 
-export async function inspectArtifact(path, version) {
+export async function inspectArtifact(path: string | URL, version: string) {
     const bytes = await readFile(path);
     const files = readArchive(bytes);
     validateFiles(files, version);

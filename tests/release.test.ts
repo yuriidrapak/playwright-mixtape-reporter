@@ -3,14 +3,103 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { validateRelease } from '../scripts/check-release.mjs';
-import { requestPublication } from '../scripts/request-publication.mjs';
-import { checkNpmVersion } from '../scripts/check-npm-version.mjs';
-import { checkPublished } from '../scripts/check-published.mjs';
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { validateRelease } from '../scripts/check-release.ts';
+import { requestPublication } from '../scripts/request-publication.ts';
+import { checkNpmVersion } from '../scripts/check-npm-version.ts';
+import { checkPublished } from '../scripts/check-published.ts';
 import {
     syncReleaseChoice,
     updateReleaseChoice,
-} from '../scripts/sync-release-version.mjs';
+} from '../scripts/sync-release-version.ts';
+import type { Fetcher } from '../scripts/types.ts';
+
+type FakeResponse = [status: number, body?: unknown];
+type ApiCall = Omit<RequestInit, 'body' | 'headers' | 'method'> & {
+    url: string;
+    body: unknown;
+    headers: Headers;
+    method: string;
+};
+
+test('the credential-isolated publication job runs its TypeScript verifier against exact artifact bytes', async () => {
+    const workflow = await readFile(
+        new URL('../.github/workflows/publish.yml', import.meta.url),
+        'utf8',
+    );
+    const verifier = workflow.match(
+        /node --input-type=module-typescript <<'TS'\n([\s\S]*?)\n {10}TS/,
+    );
+    assert.ok(verifier?.[1], 'Publish verification must remain TypeScript');
+    const source = verifier[1].replaceAll(/^ {10}/gm, '');
+    const publicationJob = workflow.split('\n  publish:\n')[1];
+    assert.ok(publicationJob);
+    assert.doesNotMatch(
+        publicationJob,
+        /actions\/checkout|npm ci|npm install|npm run build|node scripts\//,
+    );
+    const directory = await mkdtemp(
+        join(tmpdir(), 'mixtape-publish-verifier-'),
+    );
+    const filename = 'playwright-mixtape-reporter-1.0.4.tgz';
+    const bytes = Buffer.from('synthetic artifact identity fixture');
+    try {
+        const verifierFile = join(directory, 'verifier.mts');
+        await writeFile(verifierFile, source);
+        const typecheck = spawnSync(
+            process.execPath,
+            [
+                fileURLToPath(
+                    new URL(
+                        '../node_modules/typescript/bin/tsc',
+                        import.meta.url,
+                    ),
+                ),
+                '--noEmit',
+                '--strict',
+                '--module',
+                'NodeNext',
+                '--target',
+                'ES2022',
+                '--types',
+                'node',
+                '--typeRoots',
+                fileURLToPath(
+                    new URL('../node_modules/@types', import.meta.url),
+                ),
+                verifierFile,
+            ],
+            { cwd: directory, encoding: 'utf8', timeout: 30_000 },
+        );
+        assert.equal(typecheck.status, 0, typecheck.stdout + typecheck.stderr);
+        await mkdir(join(directory, 'release'));
+        await writeFile(join(directory, 'release', filename), bytes);
+        const env = {
+            RELEASE_TAG: 'v1.0.4',
+            PACKAGE_FILE: filename,
+            EXPECTED_SHA256: createHash('sha256').update(bytes).digest('hex'),
+        };
+        const verify = (change: NodeJS.ProcessEnv = {}) =>
+            spawnSync(process.execPath, ['--input-type=module-typescript'], {
+                cwd: directory,
+                input: source,
+                encoding: 'utf8',
+                timeout: 10000,
+                env: { ...env, ...change },
+            });
+        assert.equal(verify().status, 0);
+        for (const change of [
+            { EXPECTED_SHA256: '0'.repeat(64) },
+            { PACKAGE_FILE: '../wrong.tgz' },
+            { RELEASE_TAG: 'main' },
+        ])
+            assert.notEqual(verify(change).status, 0);
+    } finally {
+        await rm(directory, { recursive: true, force: true });
+    }
+});
 
 const dropdownFixture = `name: Publication fixture
 on:
@@ -127,11 +216,14 @@ function fixture() {
             GITHUB_TRIGGERING_ACTOR: 'yuriidrapak',
             GH_TOKEN: 'synthetic-workflow-credential',
             RELEASE_GITHUB_TOKEN: 'synthetic-tag-credential',
-        },
+        } as NodeJS.ProcessEnv,
     };
 }
 
-function npmVersions(versions = ['1.0.1'], latest = versions.at(-1)) {
+function npmVersions(
+    versions: readonly string[] = ['1.0.1'],
+    latest = versions.at(-1),
+): FakeResponse {
     return [
         200,
         {
@@ -144,16 +236,21 @@ function npmVersions(versions = ['1.0.1'], latest = versions.at(-1)) {
     ];
 }
 
-function fakeApi(responses) {
-    const calls = [];
-    const fetcher = async (url, options) => {
+function fakeApi(responses: FakeResponse[]) {
+    const calls: ApiCall[] = [];
+    const fetcher: Fetcher = async (url, options) => {
         calls.push({
             url,
             ...options,
-            body: options.body ? JSON.parse(options.body) : undefined,
+            method: options.method ?? 'GET',
+            body:
+                typeof options.body === 'string'
+                    ? (JSON.parse(options.body) as unknown)
+                    : undefined,
+            headers: new Headers(options.headers),
         });
         assert.ok(responses.length, 'Unexpected API request');
-        const [status, body] = responses.shift();
+        const [status, body] = responses.shift()!;
         return new Response(
             status === 204 ? null : JSON.stringify(body ?? {}),
             { status },
@@ -223,22 +320,22 @@ test('manual publication requires the exact stable version, public repository an
 
 test('main request rejects unmerged versions and unauthorized reruns before any API call', async () => {
     for (const change of [
-        (input) => {
+        (input: ReturnType<typeof fixture>) => {
             input.metadata.version = '1.0.1';
         },
-        (input) => {
+        (input: ReturnType<typeof fixture>) => {
             input.lock.packages[''].version = '1.0.1';
         },
-        (input) => {
+        (input: ReturnType<typeof fixture>) => {
             input.env.GITHUB_REF = 'refs/heads/feature';
         },
-        (input) => {
+        (input: ReturnType<typeof fixture>) => {
             input.env.GITHUB_ACTOR = 'another-user';
         },
-        (input) => {
+        (input: ReturnType<typeof fixture>) => {
             input.env.GITHUB_TRIGGERING_ACTOR = 'another-user';
         },
-        (input) => {
+        (input: ReturnType<typeof fixture>) => {
             input.env.GITHUB_SHA = 'main';
         },
     ]) {
@@ -264,28 +361,28 @@ test('creates a tag at the requested main commit and dispatches the same version
         ['GET', 'GET', 'POST', 'POST'],
     );
     assert.equal(
-        mock.calls[0].url,
+        mock.calls[0]!.url,
         'https://registry.npmjs.org/playwright-mixtape-reporter',
     );
-    assert.equal(mock.calls[0].headers.Authorization, undefined);
-    assert.deepEqual(mock.calls[2].body, {
+    assert.equal(mock.calls[0]!.headers.get('Authorization'), null);
+    assert.deepEqual(mock.calls[2]!.body, {
         ref: 'refs/tags/v1.0.2',
         sha: input.env.GITHUB_SHA,
     });
     assert.equal(
-        mock.calls[2].headers.Authorization,
+        mock.calls[2]!.headers.get('Authorization'),
         `Bearer ${input.env.RELEASE_GITHUB_TOKEN}`,
     );
     assert.equal(
-        mock.calls[3].url,
+        mock.calls[3]!.url,
         'https://api.github.com/repos/yuriidrapak/playwright-mixtape-reporter/actions/workflows/publish.yml/dispatches',
     );
-    assert.deepEqual(mock.calls[3].body, {
+    assert.deepEqual(mock.calls[3]!.body, {
         ref: 'v1.0.2',
         inputs: { version: '1.0.2' },
     });
     assert.equal(
-        mock.calls[3].headers.Authorization,
+        mock.calls[3]!.headers.get('Authorization'),
         `Bearer ${input.env.GH_TOKEN}`,
     );
     assert.ok(mock.calls.every((call) => call.redirect === 'error'));
@@ -296,7 +393,7 @@ test('retries reuse the exact existing tag without tag credentials or mutation',
         const input = fixture();
         delete input.env.RELEASE_GITHUB_TOKEN;
         const target = { type: 'commit', sha: input.env.GITHUB_SHA };
-        const responses = annotated
+        const responses: FakeResponse[] = annotated
             ? [
                   [200, { object: { type: 'tag', sha: 'b'.repeat(40) } }],
                   [200, { object: target }],
@@ -309,12 +406,16 @@ test('retries reuse the exact existing tag without tag credentials or mutation',
             mock.calls.filter((call) => call.method === 'POST').length,
             1,
         );
-        assert.match(mock.calls.at(-1).url, /\/dispatches$/);
+        assert.match(mock.calls.at(-1)!.url, /\/dispatches$/);
     }
 });
 
 test('conflicting tags, missing credentials and API failures never dispatch or move a tag', async () => {
-    const scenarios = [
+    const scenarios: {
+        responses: FakeResponse[];
+        noToken?: boolean;
+        error: RegExp;
+    }[] = [
         {
             responses: [
                 [200, { object: { type: 'commit', sha: 'b'.repeat(40) } }],
@@ -340,7 +441,8 @@ test('conflicting tags, missing credentials and API failures never dispatch or m
         const mock = fakeApi([npmVersions(), ...scenario.responses]);
         await assert.rejects(
             requestPublication({ ...input, fetcher: mock.fetcher }),
-            (error) => {
+            (error: unknown) => {
+                assert.ok(error instanceof Error);
                 assert.match(error.message, scenario.error);
                 assert.doesNotMatch(error.message, /synthetic-/);
                 return true;
@@ -380,7 +482,7 @@ test('npm version ordering is numeric and considers all stable versions, not jus
             ['9007199254740992.0.0'],
             '9007199254740992.0.0',
         ],
-    ]) {
+    ] as const) {
         const mock = fakeApi([npmVersions(published)]);
         assert.equal(
             await checkNpmVersion(
@@ -390,9 +492,9 @@ test('npm version ordering is numeric and considers all stable versions, not jus
             newest,
         );
         assert.equal(mock.calls.length, 1);
-        assert.equal(mock.calls[0].headers.Authorization, undefined);
-        assert.equal(mock.calls[0].redirect, 'error');
-        assert.ok(mock.calls[0].signal instanceof AbortSignal);
+        assert.equal(mock.calls[0]!.headers.get('Authorization'), null);
+        assert.equal(mock.calls[0]!.redirect, 'error');
+        assert.ok(mock.calls[0]!.signal instanceof AbortSignal);
     }
     for (const versions of [
         ['1.0.2'],
@@ -423,11 +525,12 @@ test('npm lookup failures and malformed metadata prevent tags and dispatches', a
         [200, { name: fixture().metadata.name, versions: {} }],
         npmVersions(['invalid-version']),
         npmVersions(['1.0.1\n']),
-    ]) {
+    ] as FakeResponse[]) {
         const mock = fakeApi([response]);
         await assert.rejects(
             requestPublication({ ...fixture(), fetcher: mock.fetcher }),
-            (error) => {
+            (error: unknown) => {
+                assert.ok(error instanceof Error);
                 assert.doesNotMatch(error.message, /synthetic-/);
                 return true;
             },
@@ -457,7 +560,7 @@ test('the upload gate rechecks version ordering and preserves identical-artifact
     );
     assert.ok(
         available.calls.every(
-            (call) => call.headers.Authorization === undefined,
+            (call) => call.headers.get('Authorization') === null,
         ),
     );
 
@@ -479,7 +582,7 @@ test('the upload gate rechecks version ordering and preserves identical-artifact
         [200, { ...metadata, name: 'another-package', dist: { integrity } }],
         [200, { ...metadata, version: '1.0.1', dist: { integrity } }],
         [503, { error: 'unavailable' }],
-    ]) {
+    ] as FakeResponse[]) {
         const mock = fakeApi([response]);
         await assert.rejects(
             checkPublished(metadata, integrity, { fetcher: mock.fetcher }),

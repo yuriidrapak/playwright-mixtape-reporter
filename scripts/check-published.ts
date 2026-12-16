@@ -3,12 +3,13 @@ import { createHash } from 'node:crypto';
 import { appendFile, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { checkNpmVersion } from './check-npm-version.mjs';
+import { checkNpmVersion } from './check-npm-version.ts';
+import type { Fetcher, VersionMetadata } from './types.ts';
 
 export async function checkPublished(
-    metadata,
-    integrity,
-    { fetcher = fetch } = {},
+    metadata: VersionMetadata,
+    integrity: string,
+    { fetcher = fetch }: { fetcher?: Fetcher } = {},
 ) {
     const response = await fetcher(
         `https://registry.npmjs.org/${encodeURIComponent(metadata.name)}/${encodeURIComponent(metadata.version)}`,
@@ -29,7 +30,11 @@ export async function checkPublished(
         return true;
     }
     assert.ok(response.ok, `Registry lookup failed: HTTP ${response.status}`);
-    const existing = await response.json();
+    const existing = (await response.json()) as {
+        name?: unknown;
+        version?: unknown;
+        dist?: { integrity?: unknown };
+    };
     assert.equal(
         existing.name,
         metadata.name,
@@ -50,7 +55,7 @@ if (
 ) {
     const metadata = JSON.parse(
         await readFile(new URL('../package.json', import.meta.url), 'utf8'),
-    );
+    ) as VersionMetadata;
     const tarball = new URL(
         `../${metadata.name}-${metadata.version}.tgz`,
         import.meta.url,

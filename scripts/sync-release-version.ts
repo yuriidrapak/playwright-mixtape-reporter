@@ -8,8 +8,11 @@ const end = '      # END version from package.json';
 
 // GitHub renders choice options before any job can read package.json. Generate
 // only this marked input block, and require it to be committed with version bumps.
-export function updateReleaseChoice(workflow, version) {
-    assert.equal(typeof version, 'string', 'Missing package version');
+export function updateReleaseChoice(
+    workflow: string,
+    version: unknown,
+): string {
+    assert.ok(typeof version === 'string', 'Missing package version');
     assert.equal(
         version.match(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/)?.[0],
         version,
@@ -48,10 +51,14 @@ export function updateReleaseChoice(workflow, version) {
     ].join(eol);
 }
 
-export async function syncReleaseChoice(directory, { check = false } = {}) {
+export async function syncReleaseChoice(
+    directory: string,
+    { check = false } = {},
+): Promise<string> {
     const metadata = JSON.parse(
         await readFile(join(directory, 'package.json'), 'utf8'),
-    );
+    ) as { version: unknown };
+    assert.ok(typeof metadata.version === 'string', 'Missing package version');
     const path = join(directory, '.github/workflows/publish.yml');
     const workflow = await readFile(path, 'utf8');
     const updated = updateReleaseChoice(workflow, metadata.version);
@@ -73,7 +80,7 @@ if (
     assert.ok(
         process.argv.length === 2 ||
             (process.argv.length === 3 && process.argv[2] === '--check'),
-        'Usage: node scripts/sync-release-version.mjs [--check]',
+        'Usage: node scripts/sync-release-version.ts [--check]',
     );
     const check = process.argv[2] === '--check';
     const version = await syncReleaseChoice(

@@ -1,0 +1,48 @@
+{
+  "name": "playwright-mixtape-ai",
+  "displayName": "Playwright Mixtape AI",
+  "description": "Connect an explicitly configured Playwright Mixtape Reporter to a VS Code language model.",
+  "version": "0.1.0",
+  "publisher": "yuriidrapak",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "vscode": "^1.146.0"
+  },
+  "categories": [
+    "Testing"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "main": "./dist/vscode/src/extension.js",
+  "activationEvents": [
+    "onCommand:mixtape.connectAi",
+    "onCommand:mixtape.disconnectAi"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "mixtape.connectAi",
+        "title": "Mixtape: Connect AI Analysis"
+      },
+      {
+        "command": "mixtape.disconnectAi",
+        "title": "Mixtape: Disconnect AI Analysis"
+      }
+    ]
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yuriidrapak/playwright-mixtape-reporter"
+  }
+}

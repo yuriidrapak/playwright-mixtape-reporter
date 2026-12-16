@@ -3,7 +3,7 @@
 Bug reports, documentation fixes, terminal compatibility reports, and pull
 requests are welcome. Contributions use the project's [MIT license](LICENSE).
 
-1. Fork and clone the repository. Use `.nvmrc` (Node 24.22.1) and npm 11.19+.
+1. Fork and clone the repository. Use `.nvmrc` (Node 26.15.0) and npm 11.19+.
 2. Run `npm run security`, `npm ci --ignore-scripts`, and `npm run check`.
 3. Make a focused change. Add regression coverage for behavioral fixes and
    update [usage](docs/usage.md) for public options or output changes.

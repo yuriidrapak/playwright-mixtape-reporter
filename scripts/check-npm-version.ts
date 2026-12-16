@@ -2,27 +2,31 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import type { Fetcher, VersionMetadata } from './types.ts';
 
 // Stable SemVer precedence is numeric; build metadata does not change it.
 // Prereleases (including the npm bootstrap stage) are not stable releases.
-function stableVersion(version) {
+function stableVersion(version: unknown): [bigint, bigint, bigint] | undefined {
     if (typeof version !== 'string') return undefined;
     const match = version.match(
         /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[\dA-Za-z-]+(?:\.[\dA-Za-z-]+)*)?$/,
     );
     if (match?.[0] !== version) return undefined;
-    return match.slice(1, 4).map((part) => BigInt(part));
+    return [BigInt(match[1]!), BigInt(match[2]!), BigInt(match[3]!)];
 }
 
-function compare(left, right) {
+function compare(left: readonly bigint[], right: readonly bigint[]): number {
     for (let index = 0; index < 3; index++) {
-        if (left[index] > right[index]) return 1;
-        if (left[index] < right[index]) return -1;
+        if (left[index]! > right[index]!) return 1;
+        if (left[index]! < right[index]!) return -1;
     }
     return 0;
 }
 
-export async function checkNpmVersion(metadata, { fetcher = fetch } = {}) {
+export async function checkNpmVersion(
+    metadata: VersionMetadata,
+    { fetcher = fetch }: { fetcher?: Fetcher } = {},
+): Promise<string | undefined> {
     assert.equal(metadata.name, 'playwright-mixtape-reporter');
     const candidate = stableVersion(metadata.version);
     assert.ok(
@@ -45,7 +49,10 @@ export async function checkNpmVersion(metadata, { fetcher = fetch } = {}) {
         response.ok,
         `npm version lookup failed: HTTP ${response.status}`,
     );
-    const published = await response.json();
+    const published = (await response.json()) as {
+        name?: unknown;
+        versions?: unknown;
+    };
     assert.equal(
         published.name,
         metadata.name,
@@ -58,8 +65,8 @@ export async function checkNpmVersion(metadata, { fetcher = fetch } = {}) {
             Object.keys(published.versions).length > 0,
         'npm returned no published version inventory',
     );
-    let newest;
-    let newestParts;
+    let newest: string | undefined;
+    let newestParts: [bigint, bigint, bigint] | undefined;
     for (const version of Object.keys(published.versions)) {
         const parts = stableVersion(version);
         const prerelease = version.match(
@@ -87,7 +94,7 @@ if (
 ) {
     const metadata = JSON.parse(
         await readFile(new URL('../package.json', import.meta.url), 'utf8'),
-    );
+    ) as VersionMetadata;
     const newest = await checkNpmVersion(metadata);
     console.log(
         `Verified ${metadata.version} is newer than ${newest ?? 'the npm bootstrap stage'}.`,

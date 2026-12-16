@@ -3,16 +3,19 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
-import { inspectArtifact } from './artifact-policy.mjs';
+import { inspectArtifact } from './artifact-policy.ts';
 import { fileURLToPath } from 'node:url';
+import type { NpmPackResult, PackageLock, PackageMetadata } from './types.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const metadata = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+const metadata = JSON.parse(
+    await readFile(join(root, 'package.json'), 'utf8'),
+) as PackageMetadata;
 const directory = await mkdtemp(join(tmpdir(), 'mixtape-package-'));
 // Use npm's JS entry point so Windows does not need a command shell.
 const npm = process.env.npm_execpath;
 assert.ok(npm, 'Run with npm run test:package');
-const run = (args, cwd = directory) =>
+const run = (args: string[], cwd = directory): string =>
     execFileSync(process.execPath, args, {
         cwd,
         encoding: 'utf8',
@@ -24,7 +27,7 @@ const run = (args, cwd = directory) =>
 try {
     let tarball = process.argv[2] ? resolve(process.argv[2]) : undefined;
     if (!tarball) {
-        const [packed] = JSON.parse(
+        const packedResults = JSON.parse(
             run(
                 [
                     npm,
@@ -36,7 +39,9 @@ try {
                 ],
                 root,
             ),
-        );
+        ) as NpmPackResult[];
+        const packed = packedResults[0];
+        assert.ok(packed, 'npm did not produce an archive');
         tarball = join(directory, packed.filename);
     }
     const artifact = await inspectArtifact(tarball, metadata.version);
@@ -56,7 +61,7 @@ try {
     };
     const lock = JSON.parse(
         await readFile(join(root, 'package-lock.json'), 'utf8'),
-    );
+    ) as PackageLock;
     lock.name = consumer.name;
     lock.version = consumer.version;
     lock.packages[''] = {
@@ -82,7 +87,7 @@ try {
     ]);
     const installed = JSON.parse(
         await readFile(join(directory, 'package-lock.json'), 'utf8'),
-    );
+    ) as PackageLock;
     for (const [path, dependency] of Object.entries(installed.packages)) {
         if (!path || path === `node_modules/${metadata.name}`) continue;
         const expected = lock.packages[path];
@@ -93,7 +98,7 @@ try {
             'integrity',
             'link',
             'hasInstallScript',
-        ])
+        ] as const)
             assert.deepEqual(
                 dependency[field],
                 expected[field],
@@ -101,16 +106,33 @@ try {
             );
     }
     const nodeModules = join(directory, 'node_modules');
+    const demoOutput = run([
+        join(nodeModules, metadata.name, 'dist/demo.js'),
+        '--workers=2',
+        '--scenario=failed',
+        '--ai',
+        '--color-mode=bw',
+        '--speed=8',
+    ]);
+    for (const count of ['passed: 3', 'failed: 1', 'flaky: 1', 'skipped: 1'])
+        assert.ok(
+            demoOutput.includes(count),
+            `Packaged demo is missing ${count}`,
+        );
+    assert.match(demoOutput, /AI ANALYSIS/);
+    assert.match(demoOutput, /DEMO analysis: the failed transfer quote/);
+    assert.equal(demoOutput.includes('\u001b'), false);
     assert.equal(
         run([
-            '--input-type=module',
+            '--input-type=module-typescript',
             '-e',
-            "import Reporter from 'playwright-mixtape-reporter'; import { test, expect } from 'playwright-mixtape-reporter/metrics'; console.log(typeof Reporter, typeof test, typeof expect)",
+            "import Reporter from 'playwright-mixtape-reporter'; import { test, expect } from 'playwright-mixtape-reporter/metrics'; import { createSlackPayload, createTeamsPayload } from 'playwright-mixtape-reporter/integrations'; console.log(typeof Reporter, typeof test, typeof expect, typeof createSlackPayload, typeof createTeamsPayload)",
         ]).trim(),
-        'function function function',
+        'function function function function function',
     );
     assert.equal(
         run([
+            '--input-type=commonjs-typescript',
             '-e',
             "console.log(typeof require('playwright-mixtape-reporter').default)",
         ]).trim(),
@@ -120,8 +142,15 @@ try {
         join(directory, 'types.mts'),
         `import Reporter, { type MixtapeReporterOptions } from 'playwright-mixtape-reporter';
 import { test, expect, WorkerMetrics } from 'playwright-mixtape-reporter/metrics';
-const options = { colorMode: 'bw', outputFile: false } satisfies MixtapeReporterOptions;
+import { createSlackPayload, createTeamsPayload, type IntegrationsOptions, type RunReport, type AiOptions } from 'playwright-mixtape-reporter/integrations';
+const routedAi = { mode: 'auto', local: { transport: 'vscode', connectionFile: '/synthetic/connection.json' }, ci: () => ({ transport: 'api', provider: 'openai', apiKey: () => undefined, model: () => undefined }) } satisfies AiOptions;
+const localAi = { mode: 'local', local: { transport: 'cli', provider: 'codex', auth: 'existing-login', execution: 'trusted-client' } } satisfies AiOptions;
+new Reporter({ integrations: { ai: routedAi, dryRun: true } });
+new Reporter({ integrations: { ai: localAi, dryRun: true } });
+const integrations = { ai: { provider: 'custom', analyze: (report: RunReport) => report.status }, slack: { webhookUrl: 'https://example.test/synthetic', includeAi: false }, dryRun: true } satisfies IntegrationsOptions;
+const options = { colorMode: 'bw', outputFile: false, integrations } satisfies MixtapeReporterOptions;
 new Reporter(options);
+const payloadTypes: [typeof createSlackPayload, typeof createTeamsPayload] = [createSlackPayload, createTeamsPayload];
 test('types', async ({ mixtapeMetrics }) => { const metrics: WorkerMetrics | undefined = mixtapeMetrics; expect(metrics).toBeDefined(); });
 `,
     );
@@ -143,14 +172,14 @@ test('types', async ({ mixtapeMetrics }) => { const metrics: WorkerMetrics | und
     );
     for (const [extension, contents] of [
         [
-            'mjs',
-            "export default { reporter: [['playwright-mixtape-reporter', { colorMode: 'bw', outputFile: false }]] };",
+            'mts',
+            "export default { reporter: [['playwright-mixtape-reporter', { colorMode: 'bw', outputFile: false, integrations: { slack: { webhookUrl: 'https://example.test/synthetic', includeAi: false }, dryRun: true } }]] };",
         ],
         [
-            'cjs',
-            "module.exports = { reporter: [['playwright-mixtape-reporter', { colorMode: 'bw', outputFile: false }]] };",
+            'cts',
+            "module.exports = { reporter: [['playwright-mixtape-reporter', { colorMode: 'bw', outputFile: false, integrations: { teams: { webhookUrl: 'https://example.test/synthetic', includeAi: false }, dryRun: true } }]] };",
         ],
-    ]) {
+    ] as const) {
         const config = `playwright.config.${extension}`;
         await writeFile(join(directory, config), contents);
         const output = run([
@@ -161,10 +190,11 @@ test('types', async ({ mixtapeMetrics }) => { const metrics: WorkerMetrics | und
             '--workers=1',
         ]);
         assert.match(output, /passed: 1/);
+        assert.match(output, /dry run; not sent/);
         assert.equal(output.includes('\u001b'), false);
     }
     console.log(
-        `Package verified: ${basename(tarball)} (${artifact.size} bytes compressed; ${artifact.files.size} files). ESM, CommonJS config, declarations, metrics export, and real Playwright execution passed.`,
+        `Package verified: ${basename(tarball)} (${artifact.size} bytes compressed; ${artifact.files.size} files). Compiled demo, ESM, CommonJS config, declarations, metrics export, and real Playwright execution passed.`,
     );
 } finally {
     await rm(directory, { recursive: true, force: true });

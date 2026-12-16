@@ -1,5 +1,7 @@
 node_modules/
 dist/
+vscode/dist/
+*.vsix
 coverage/
 test-results/
 playwright-report/

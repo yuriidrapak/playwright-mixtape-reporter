@@ -1,16 +1,20 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { readFile, readdir } from 'node:fs/promises';
+import { join, relative, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import type { PackageLock, PackageMetadata } from './types.ts';
 
-export function validateDependencies(metadata, lock) {
+export function validateDependencies(
+    metadata: PackageMetadata,
+    lock: PackageLock,
+): void {
     for (const field of [
         'dependencies',
         'optionalDependencies',
         'bundledDependencies',
         'bundleDependencies',
-    ])
+    ] as const)
         assert.ok(
             !metadata[field] || Object.keys(metadata[field]).length === 0,
             `Unexpected runtime dependency field: ${field}`,
@@ -18,7 +22,11 @@ export function validateDependencies(metadata, lock) {
     assert.equal(lock.lockfileVersion, 3);
     assert.equal(lock.name, metadata.name);
     assert.equal(lock.version, metadata.version);
-    for (const key of ['devDependencies', 'peerDependencies', 'engines'])
+    for (const key of [
+        'devDependencies',
+        'peerDependencies',
+        'engines',
+    ] as const)
         assert.deepEqual(lock.packages[''][key], metadata[key]);
     for (const version of Object.values(metadata.devDependencies))
         assert.match(
@@ -26,6 +34,11 @@ export function validateDependencies(metadata, lock) {
             /^\d+\.\d+\.\d+$/,
             'Development dependencies must be exact stable versions',
         );
+    assert.match(
+        metadata.devDependencies.typescript ?? '',
+        /^7\.\d+\.\d+$/,
+        'Use a pinned stable TypeScript 7 compiler',
+    );
     const forbidden = new Set([
         'plain-crypto-js',
         'codexui-android',
@@ -34,7 +47,13 @@ export function validateDependencies(metadata, lock) {
     ]);
     for (const [path, dependency] of Object.entries(lock.packages)) {
         if (!path) continue;
-        const name = path.split('node_modules/').at(-1);
+        const name = path.split('node_modules/').at(-1)!;
+        assert.ok(
+            typeof dependency.version === 'string',
+            `Missing dependency version: ${path}`,
+        );
+        assert.ok(dependency.resolved, `Missing dependency URL: ${path}`);
+        assert.ok(dependency.integrity, `Missing SHA-512 integrity: ${path}`);
         assert.ok(!forbidden.has(name), `Blocked incident package: ${name}`);
         assert.ok(
             !(
@@ -72,32 +91,40 @@ export function validateDependencies(metadata, lock) {
     }
 }
 
-export function validateRuntime(node, npm) {
-    const [major, minor, patch] = node.split('.').map(Number);
-    const minimum =
+export function validateRuntime(node: string, npm: string): void {
+    const [major = 0, minor = 0, patch = 0] = node.split('.').map(Number);
+    const minimum: readonly [number, number] | undefined =
         major === 22
-            ? [23, 4]
+            ? [24, 0]
             : major === 24
-              ? [22, 1]
+              ? [24, 0]
               : major === 26
-                ? [12, 1]
+                ? [15, 0]
                 : undefined;
     assert.ok(
         major > 26 ||
             (minimum &&
                 (minor > minimum[0] ||
                     (minor === minimum[0] && patch >= minimum[1]))),
-        'Use security-patched Node 22.23.4, 24.22.1, 26.12.1 or newer supported lines',
+        'Use security-patched Node 22.24.0, 24.24.0, 26.15.0 or newer supported lines',
     );
-    const [npmMajor, npmMinor] = npm.split('.').map(Number);
+    const [npmMajor = 0, npmMinor = 0] = npm.split('.').map(Number);
     assert.ok(
         npmMajor > 11 || (npmMajor === 11 && npmMinor >= 19),
         'Development requires npm 11.19+ for release-age controls',
     );
 }
 
+export function validateTypeScriptSourceNames(files: readonly string[]): void {
+    for (const file of files)
+        assert.ok(
+            !/\.(?:[cm]?js|jsx)$/i.test(file),
+            `Authored code must use TypeScript: ${file}`,
+        );
+}
+
 // Query only these non-secret settings, never npm's full configuration.
-export function validateNpmScriptEnvironment(env) {
+export function validateNpmScriptEnvironment(env: NodeJS.ProcessEnv): void {
     // npm omits default-valued CLI options from a run-script child's environment.
     // A fresh config query would then rediscover the safe project value instead.
     // These mandatory non-default settings must also be present in npm's snapshot.
@@ -117,7 +144,10 @@ export function validateNpmScriptEnvironment(env) {
     // value is queried below; install commands must explicitly enforce the age.
 }
 
-export function validateNpmConfig(cwd, env = process.env) {
+export function validateNpmConfig(
+    cwd: string | URL,
+    env: NodeJS.ProcessEnv = process.env,
+): void {
     assert.ok(env.npm_execpath, 'Run npm run security to check npm policy');
     const settings = {
         'ignore-scripts': 'true',
@@ -161,14 +191,36 @@ if (
 ) {
     const metadata = JSON.parse(
         await readFile(new URL('../package.json', import.meta.url), 'utf8'),
-    );
+    ) as PackageMetadata;
     const lock = JSON.parse(
         await readFile(
             new URL('../package-lock.json', import.meta.url),
             'utf8',
         ),
-    );
+    ) as PackageLock;
     validateDependencies(metadata, lock);
+    const root = new URL('../', import.meta.url);
+    const names = (await readdir(root, { withFileTypes: true }))
+        .filter((entry) => entry.isFile())
+        .map((entry) => entry.name);
+    for (const directory of ['src', 'scripts', 'tests', 'vscode'])
+        names.push(
+            ...(
+                await readdir(new URL(`${directory}/`, root), {
+                    recursive: true,
+                    withFileTypes: true,
+                })
+            )
+                .filter((entry) => entry.isFile())
+                .map((entry) =>
+                    relative(
+                        fileURLToPath(root),
+                        join(entry.parentPath, entry.name),
+                    ).replaceAll('\\', '/'),
+                )
+                .filter((name) => !name.startsWith('vscode/dist/')),
+        );
+    validateTypeScriptSourceNames(names);
     validateRuntime(
         process.versions.node,
         process.env.npm_config_user_agent?.match(/npm\/([\d.]+)/)?.[1] ??

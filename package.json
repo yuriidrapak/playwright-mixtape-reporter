@@ -1,11 +1,11 @@
 {
   "name": "playwright-mixtape-reporter",
-  "version": "1.0.4",
-  "description": "A zero-runtime-dependency Playwright terminal reporter with a live cassette deck, parallel workers, and failure diagnostics.",
+  "version": "1.1.0",
+  "description": "A zero-runtime-dependency Playwright reporter with live cassette animations, optional AI analysis, and Slack/Teams delivery.",
   "type": "module",
   "license": "MIT",
   "engines": {
-    "node": "^22.23.4 || ^24.22.1 || >=26.12.1"
+    "node": "^22.24.0 || ^24.24.0 || >=26.15.0"
   },
   "exports": {
     ".": {
@@ -16,6 +16,10 @@
       "types": "./dist/metrics.d.ts",
       "default": "./dist/metrics.js"
     },
+    "./integrations": {
+      "types": "./dist/integrations/index.d.ts",
+      "default": "./dist/integrations/index.js"
+    },
     "./package.json": "./package.json"
   },
   "main": "./dist/index.js",
@@ -23,7 +27,12 @@
   "files": [
     "dist/*.js",
     "dist/*.d.ts",
-    "demo.mjs",
+    "dist/integrations/*.js",
+    "dist/integrations/*.d.ts",
+    "dist/ai-local/*.js",
+    "dist/ai-local/*.d.ts",
+    "dist/ai-vscode/*.js",
+    "dist/ai-vscode/*.d.ts",
     "README.md",
     "LICENSE",
     "CHANGELOG.md",
@@ -32,22 +41,26 @@
   ],
   "sideEffects": false,
   "scripts": {
-    "clean": "node scripts/clean.mjs",
+    "clean": "node scripts/clean.ts",
     "build": "npm run clean && tsc -p tsconfig.build.json",
     "typecheck": "npm run build && tsc --noEmit",
-    "lint": "oxlint --deny-warnings src tests scripts demo.mjs",
-    "format": "prettier --write .",
-    "format:check": "prettier --check .",
-    "test": "npm run build && node --test tests/*.test.*",
+    "lint": "oxlint --config .oxlintrc.json --deny-warnings src tests scripts vscode",
+    "lint:fix": "npm run lint -- --fix",
+    "format": "oxfmt --config .oxfmtrc.json --write .",
+    "format:check": "oxfmt --config .oxfmtrc.json --check .",
+    "test": "npm run build && node --test tests/*.test.ts",
     "test:browser": "npm run build && node --test tests/browser.smoke.ts",
-    "test:package": "node scripts/check-package.mjs",
-    "bench": "npm run build && node scripts/benchmark.mjs",
-    "check": "npm run security && npm run release:check && npm run lint && npm run format:check && npm run typecheck && npm test && npm run test:package",
-    "release:sync": "node scripts/sync-release-version.mjs",
-    "release:check": "node scripts/sync-release-version.mjs --check",
-    "demo": "node demo.mjs",
-    "security": "node scripts/check-policy.mjs",
-    "pack": "npm run build && node scripts/pack.mjs"
+    "test:package": "node scripts/check-package.ts",
+    "bench": "npm run build && node scripts/benchmark.ts",
+    "check": "npm run security && npm run release:check && npm run lint && npm run format:check && npm run typecheck && npm test && npm run test:package && npm run pack:vscode",
+    "release:sync": "node scripts/sync-release-version.ts",
+    "release:check": "node scripts/sync-release-version.ts --check",
+    "demo": "node src/demo.ts",
+    "screenshots": "npm run build && node scripts/capture-demo.ts",
+    "build:vscode": "node scripts/clean-vscode.ts && tsc -p tsconfig.vscode.json",
+    "pack:vscode": "npm run build:vscode && node vscode/package-extension.ts",
+    "security": "node scripts/check-policy.ts",
+    "pack": "npm run build && node scripts/pack.ts"
   },
   "peerDependencies": {
     "@playwright/test": ">=1.64.1 <2"
@@ -55,9 +68,10 @@
   "devDependencies": {
     "@playwright/test": "1.64.1",
     "@types/node": "26.6.5",
-    "typescript": "7.0.2",
-    "oxlint": "1.89.0",
-    "prettier": "3.9.10"
+    "@types/vscode": "1.146.0",
+    "oxfmt": "0.82.0",
+    "oxlint": "1.97.0",
+    "typescript": "7.0.2"
   },
   "keywords": [
     "playwright",
@@ -68,7 +82,11 @@
     "ci",
     "api",
     "e2e",
-    "mixtape"
+    "mixtape",
+    "ai",
+    "slack",
+    "microsoft-teams",
+    "vscode"
   ],
   "author": "Yurii Drapak",
   "repository": {
@@ -76,6 +94,7 @@
     "url": "git+https://github.com/yuriidrapak/playwright-mixtape-reporter.git"
   },
   "homepage": "https://github.com/yuriidrapak/playwright-mixtape-reporter#readme",
+  "funding": "https://github.com/sponsors/yuriidrapak",
   "bugs": {
     "url": "https://github.com/yuriidrapak/playwright-mixtape-reporter/issues"
   },

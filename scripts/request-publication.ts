@@ -2,8 +2,26 @@ import assert from 'node:assert/strict';
 import { appendFile, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { validateRelease } from './check-release.mjs';
-import { checkNpmVersion } from './check-npm-version.mjs';
+import { validateRelease } from './check-release.ts';
+import { checkNpmVersion } from './check-npm-version.ts';
+import type {
+    Fetcher,
+    PublicationLock,
+    ReleaseEvent,
+    VersionMetadata,
+} from './types.ts';
+
+interface PublicationRequest {
+    metadata: VersionMetadata;
+    lock: PublicationLock;
+    event: ReleaseEvent;
+    env: NodeJS.ProcessEnv;
+    fetcher?: Fetcher;
+}
+
+interface GitReference {
+    object: { type: string; sha: string };
+}
 
 // Run only on reviewed main, without installing or executing project dependencies.
 // The short-lived workflow token dispatches; the maintainer token only creates tags.
@@ -13,17 +31,23 @@ export async function requestPublication({
     event,
     env,
     fetcher = fetch,
-}) {
+}: PublicationRequest): Promise<string> {
     const tag = validateRelease(metadata, event, env, { fromMain: true });
     assert.equal(metadata.name, 'playwright-mixtape-reporter');
     assert.equal(lock.version, metadata.version);
     assert.equal(lock.packages[''].version, metadata.version);
+    assert.ok(env.GITHUB_SHA, 'Missing release commit');
     assert.match(env.GITHUB_SHA, /^[a-f0-9]{40}$/);
     assert.ok(env.GH_TOKEN, 'Missing workflow token');
     // Read public npm metadata without GitHub credentials before creating a tag
     // or dispatching any workflow. package.json remains the version source.
     await checkNpmVersion(metadata, { fetcher });
-    const api = async (method, path, body, token = env.GH_TOKEN) => {
+    const api = async (
+        method: string,
+        path: string,
+        body?: unknown,
+        token = env.GH_TOKEN,
+    ): Promise<GitReference | undefined> => {
         const response = await fetcher(
             `https://api.github.com/repos/${env.GITHUB_REPOSITORY}/${path}`,
             {
@@ -34,7 +58,7 @@ export async function requestPublication({
                     'X-GitHub-Api-Version': '2022-11-28',
                     'Content-Type': 'application/json',
                 },
-                body: body === undefined ? undefined : JSON.stringify(body),
+                ...(body === undefined ? {} : { body: JSON.stringify(body) }),
                 signal: AbortSignal.timeout(30_000),
                 redirect: 'error',
             },
@@ -45,13 +69,18 @@ export async function requestPublication({
             response.ok,
             `GitHub ${method} ${path} failed: HTTP ${response.status}`,
         );
-        return response.status === 204 ? undefined : response.json();
+        return response.status === 204
+            ? undefined
+            : ((await response.json()) as GitReference);
     };
     const existing = await api('GET', `git/ref/tags/${tag}`);
     if (existing) {
         let target = existing.object;
-        if (target.type === 'tag')
-            target = (await api('GET', `git/tags/${target.sha}`)).object;
+        if (target.type === 'tag') {
+            const annotated = await api('GET', `git/tags/${target.sha}`);
+            assert.ok(annotated, 'Annotated release tag was not found');
+            target = annotated.object;
+        }
         assert.equal(
             target.type,
             'commit',
@@ -89,16 +118,17 @@ if (
 ) {
     const metadata = JSON.parse(
         await readFile(new URL('../package.json', import.meta.url), 'utf8'),
-    );
+    ) as VersionMetadata;
     const lock = JSON.parse(
         await readFile(
             new URL('../package-lock.json', import.meta.url),
             'utf8',
         ),
-    );
+    ) as PublicationLock;
+    assert.ok(process.env.GITHUB_EVENT_PATH, 'Missing GitHub event');
     const event = JSON.parse(
         await readFile(process.env.GITHUB_EVENT_PATH, 'utf8'),
-    );
+    ) as ReleaseEvent;
     const tag = await requestPublication({
         metadata,
         lock,

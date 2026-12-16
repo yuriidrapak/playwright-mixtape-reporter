@@ -1,0 +1,35 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 80,
+  "singleQuote": true,
+  "tabWidth": 4,
+  "sortImports": false,
+  "sortPackageJson": false,
+  "overrides": [
+    {
+      "files": ["**/*.{json,jsonc,yml,yaml,md}"],
+      "options": {
+        "tabWidth": 2
+      }
+    }
+  ],
+  "ignorePatterns": [
+    "node_modules/**",
+    "dist/**",
+    "vscode/dist/**",
+    "docs/assets/**",
+    "coverage/**",
+    "test-results/**",
+    "playwright-report/**",
+    "blob-report/**",
+    ".smoke-*/**",
+    ".agents/**",
+    ".codex/**",
+    ".aws/**",
+    ".env",
+    ".env.*",
+    "package-lock.json",
+    "**/*.tgz",
+    "**/*.vsix"
+  ]
+}

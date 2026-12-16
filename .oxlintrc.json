@@ -1,0 +1,20 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc"],
+  "categories": {
+    "correctness": "error"
+  },
+  "rules": {
+    "eslint/eqeqeq": "error",
+    "eslint/no-debugger": "error",
+    "typescript/no-explicit-any": "error"
+  },
+  "ignorePatterns": [
+    "node_modules/**",
+    "dist/**",
+    "vscode/dist/**",
+    ".agents/**",
+    ".codex/**",
+    ".aws/**"
+  ]
+}

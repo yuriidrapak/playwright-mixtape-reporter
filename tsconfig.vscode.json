@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rootDir": ".",
+    "outDir": "vscode/dist",
+    "declaration": false,
+    "sourceMap": false,
+    "inlineSourceMap": false,
+    "inlineSources": false,
+    "declarationMap": false,
+    "newLine": "lf"
+  },
+  "include": ["vscode/src/**/*.ts", "src/ai-vscode/protocol.ts"],
+  "exclude": ["vscode/dist"]
+}

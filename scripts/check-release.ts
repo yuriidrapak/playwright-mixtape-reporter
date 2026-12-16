@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import type { ReleaseEvent, VersionMetadata } from './types.ts';
 
 export function validateRelease(
-    metadata,
-    event,
-    env,
+    metadata: VersionMetadata,
+    event: ReleaseEvent,
+    env: NodeJS.ProcessEnv,
     { fromMain = false } = {},
 ) {
     assert.equal(
@@ -53,11 +54,11 @@ if (
 ) {
     const metadata = JSON.parse(
         await readFile(new URL('../package.json', import.meta.url), 'utf8'),
-    );
+    ) as VersionMetadata;
     assert.ok(process.env.GITHUB_EVENT_PATH, 'Missing GitHub event');
     const event = JSON.parse(
         await readFile(process.env.GITHUB_EVENT_PATH, 'utf8'),
-    );
+    ) as ReleaseEvent;
     const tag = validateRelease(metadata, event, process.env);
     console.log(`Verified manually requested public release ${tag}`);
 }

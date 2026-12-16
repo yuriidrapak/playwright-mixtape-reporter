@@ -9,6 +9,75 @@ import { stripVTControlCharacters } from 'node:util';
 const fixturesDir = fileURLToPath(new URL('./fixtures/', import.meta.url));
 
 test(
+    'awaits modular analysis in real Playwright runs while preserving JSON counts and exit status',
+    { timeout: 45_000 },
+    async () => {
+        const dir = await mkdtemp(join(packageDir, '.smoke-'));
+        try {
+            const config = join(dir, 'playwright.config.ts');
+            const json = join(dir, 'results.json');
+            const analyzed = join(dir, 'analysis-counts.json');
+            await writeFile(
+                config,
+                `import { writeFile } from 'node:fs/promises';
+export default {
+    testDir: ${JSON.stringify(fixturesDir)},
+    testMatch: 'outcomes.spec.ts',
+    outputDir: ${JSON.stringify(join(dir, 'output'))},
+    retries: 1,
+    workers: 2,
+    reporter: [
+        [${JSON.stringify(reporter)}, {
+            colorMode: 'bw', outputFile: false, printFailureDetails: false,
+            integrations: { ai: { provider: 'custom', analyze: async (report) => {
+                await writeFile(${JSON.stringify(analyzed)}, JSON.stringify(report));
+                return '- Review the shared setup.\\n- Verify recovered retries.';
+            } } },
+        }],
+        ['json', { outputFile: ${JSON.stringify(json)} }],
+    ],
+};`,
+            );
+            const execution = await command(
+                ['test', '--config', config],
+                packageDir,
+            );
+            assert.equal(execution.code, 1, execution.output);
+            assert.match(execution.output, /AI ANALYSIS/);
+            assert.match(
+                execution.output.replaceAll(/\s+/g, ' '),
+                /Review the shared setup/,
+            );
+            assert.equal(execution.output.includes('\u001b'), false);
+            const snapshot = JSON.parse(await readFile(analyzed, 'utf8')) as {
+                counts: {
+                    failed: number;
+                    passed: number;
+                    flaky: number;
+                    skipped: number;
+                };
+                status: string;
+            };
+            const results = JSON.parse(await readFile(json, 'utf8')) as {
+                stats: {
+                    unexpected: number;
+                    expected: number;
+                    flaky: number;
+                    skipped: number;
+                };
+            };
+            assert.equal(snapshot.status, 'failed');
+            assert.equal(snapshot.counts.failed, results.stats.unexpected);
+            assert.equal(snapshot.counts.passed, results.stats.expected);
+            assert.equal(snapshot.counts.flaky, results.stats.flaky);
+            assert.equal(snapshot.counts.skipped, results.stats.skipped);
+        } finally {
+            await rm(dir, { recursive: true, force: true });
+        }
+    },
+);
+
+test(
     'shows all 10 real Playwright runners concurrently in a pseudo-terminal',
     {
         timeout: 45_000,

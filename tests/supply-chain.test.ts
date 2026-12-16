@@ -9,12 +9,14 @@ import {
     expectedFiles,
     readArchive,
     validateFiles,
-} from '../scripts/artifact-policy.mjs';
+} from '../scripts/artifact-policy.ts';
 import {
     validateDependencies,
     validateRuntime,
     validateNpmConfig,
-} from '../scripts/check-policy.mjs';
+    validateTypeScriptSourceNames,
+} from '../scripts/check-policy.ts';
+import type { PackageLock, PackageMetadata } from '../scripts/types.ts';
 
 function files() {
     const result = new Map(
@@ -33,8 +35,11 @@ function files() {
     return result;
 }
 
-function archive(entries, type = '0') {
-    const blocks = [];
+function archive(
+    entries: Iterable<readonly [string, Buffer]>,
+    type = '0',
+): Buffer {
+    const blocks: Buffer[] = [];
     for (const [name, body] of entries) {
         const header = Buffer.alloc(512);
         header.write(`package/${name}`, 0, 100);
@@ -72,12 +77,12 @@ test('validates archive bytes and rejects maps, private files, traversal, duplic
             /Unexpected package file/,
         );
     assert.throws(
-        () => readArchive(archive([...original, [...original][0]])),
+        () => readArchive(archive([...original, [...original][0]!])),
         /Duplicate/,
     );
     assert.throws(() => readArchive(archive(original, '2')), /regular files/);
     const malformed = gunzipSync(archive(original));
-    malformed[0] ^= 1;
+    malformed[0] = malformed[0]! ^ 1;
     assert.throws(() => readArchive(gzipSync(malformed)), /checksum/);
     const truncated = gunzipSync(archive(original)).subarray(0, -512);
     assert.throws(() => readArchive(gzipSync(truncated)), /trailer/);
@@ -109,7 +114,7 @@ test('effective npm policy rejects environment overrides and duplicate config wi
             ['save-exact', 'false'],
             ['min-release-age', '0'],
             ['registry', 'https://fixture-secret@example.invalid/'],
-        ]) {
+        ] as const) {
             for (const prefix of ['npm_config_', 'NPM_CONFIG_']) {
                 const variable = prefix + key.replaceAll('-', '_');
                 assert.throws(
@@ -118,7 +123,8 @@ test('effective npm policy rejects environment overrides and duplicate config wi
                             ...env,
                             [variable]: value,
                         }),
-                    (error) => {
+                    (error: unknown) => {
+                        assert.ok(error instanceof Error);
                         assert.match(
                             error.message,
                             new RegExp(`Unsafe effective npm setting: ${key}`),
@@ -146,8 +152,8 @@ test('effective npm policy rejects environment overrides and duplicate config wi
             npm_config_min_release_age: '14',
         });
         writeFileSync(
-            join(directory, 'check.mjs'),
-            `import { validateNpmConfig, validateNpmScriptEnvironment } from ${JSON.stringify(new URL('../scripts/check-policy.mjs', import.meta.url).href)};
+            join(directory, 'check.ts'),
+            `import { validateNpmConfig, validateNpmScriptEnvironment } from ${JSON.stringify(new URL('../scripts/check-policy.ts', import.meta.url).href)};
 validateNpmScriptEnvironment(process.env);
 validateNpmConfig(process.cwd());
 `,
@@ -156,20 +162,18 @@ validateNpmConfig(process.cwd());
             join(directory, 'package.json'),
             JSON.stringify({
                 private: true,
-                scripts: { check: 'node check.mjs' },
+                scripts: { check: 'node check.ts' },
             }),
         );
-        const run = (flags) =>
-            spawnSync(
-                process.execPath,
-                [env.npm_execpath, ...flags, 'run', 'check'],
-                {
-                    cwd: directory,
-                    env,
-                    encoding: 'utf8',
-                    timeout: 15000,
-                },
-            );
+        const npm = env.npm_execpath;
+        assert.ok(npm, 'Run through npm for policy fixtures');
+        const run = (flags: readonly string[]) =>
+            spawnSync(process.execPath, [npm, ...flags, 'run', 'check'], {
+                cwd: directory,
+                env,
+                encoding: 'utf8',
+                timeout: 15000,
+            });
         assert.equal(run([]).status, 0);
         for (const flag of ['--ignore-scripts=false', '--save-exact=false']) {
             const child = run([flag]);
@@ -199,7 +203,9 @@ test('rejects embedded debug sources, credentials, and unexpected lifecycle code
         { bin: './dist/index.js' },
     ]) {
         const candidate = files();
-        const metadata = JSON.parse(candidate.get('package.json'));
+        const metadata = JSON.parse(
+            candidate.get('package.json')!.toString('utf8'),
+        ) as PackageMetadata;
         candidate.set(
             'package.json',
             Buffer.from(JSON.stringify({ ...metadata, ...change })),
@@ -210,13 +216,14 @@ test('rejects embedded debug sources, credentials, and unexpected lifecycle code
 
 test('dependency policy rejects off-registry packages, missing integrity and install hooks', () => {
     const metadata = JSON.parse(
-        readFileSync(new URL('../package.json', import.meta.url)),
-    );
+        readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+    ) as PackageMetadata;
     const original = JSON.parse(
-        readFileSync(new URL('../package-lock.json', import.meta.url)),
-    );
+        readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8'),
+    ) as PackageLock;
     validateDependencies(metadata, original);
     const key = Object.keys(original.packages).find(Boolean);
+    assert.ok(key);
     for (const change of [
         { resolved: 'https://example.com/payload.tgz' },
         { resolved: 'https://registry.npmjs.org/payload/-/payload-1.0.0.tgz' },
@@ -225,7 +232,7 @@ test('dependency policy rejects off-registry packages, missing integrity and ins
         { link: true },
     ]) {
         const candidate = structuredClone(original);
-        Object.assign(candidate.packages[key], change);
+        Object.assign(candidate.packages[key]!, change);
         assert.throws(() => validateDependencies(metadata, candidate));
     }
     const blocked = structuredClone(original);
@@ -237,12 +244,48 @@ test('dependency policy rejects off-registry packages, missing integrity and ins
 });
 
 test('runtime policy rejects superseded security baselines and npm without age filtering', () => {
-    for (const node of ['22.23.4', '24.22.1', '26.12.1'])
+    for (const node of ['22.24.0', '24.24.0', '26.15.0', '26.16.0'])
         validateRuntime(node, '11.19.0');
-    for (const node of ['20.19.0', '22.18.0', '24.21.0', '25.1.0', '26.12.0'])
+    for (const node of [
+        '20.19.0',
+        '22.23.4',
+        '22.23.99',
+        '24.22.1',
+        '24.23.99',
+        '25.1.0',
+        '26.12.1',
+        '26.14.99',
+    ])
         assert.throws(
             () => validateRuntime(node, '11.19.0'),
             /security-patched/,
         );
-    assert.throws(() => validateRuntime('24.22.1', '10.9.0'), /npm 11.19/);
+    assert.throws(() => validateRuntime('24.24.0', '10.9.0'), /npm 11.19/);
+});
+
+test('source policy rejects authored JavaScript and compiler downgrades', () => {
+    validateTypeScriptSourceNames([
+        'src/index.ts',
+        'scripts/pack.ts',
+        'tests/release.test.ts',
+    ]);
+    for (const file of [
+        'src/legacy.js',
+        'scripts/release.mjs',
+        'helper.cjs',
+        'component.jsx',
+    ])
+        assert.throws(
+            () => validateTypeScriptSourceNames([file]),
+            /must use TypeScript/,
+        );
+    const metadata = JSON.parse(
+        readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+    ) as PackageMetadata;
+    const lock = JSON.parse(
+        readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8'),
+    ) as PackageLock;
+    metadata.devDependencies.typescript = '6.0.3';
+    lock.packages[''].devDependencies = { ...metadata.devDependencies };
+    assert.throws(() => validateDependencies(metadata, lock), /TypeScript 7/);
 });

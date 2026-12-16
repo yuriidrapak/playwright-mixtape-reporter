@@ -207,7 +207,6 @@ export class Terminal {
         if (this.insertAbovePanel(block)) return;
         let output = `${this.clearSequence()}${this.atLineStart ? '' : '\n'}${block}`;
         this.atLineStart = block.endsWith('\n');
-        // Large output, partial logs and resize recovery still commit in one frame.
         if (this.timer && this.atLineStart) output += this.frameSequence();
         this.flush(output);
     }

@@ -1,178 +1,169 @@
 # Development
 
-[README](../README.md) · [Usage](usage.md) · [Releasing](releasing.md)
+[README](../README.md) · [Usage](usage.md) · [Security](../SECURITY.md) · [Releasing](releasing.md)
 
-Use `.nvmrc` (Node 24.22.1) and npm 11.19 or newer. This is a standalone repository.
-Run `nvm install` and `nvm use` to select the pinned runtime. Other supported
-lines start at Node 22.23.4 and 26.12.1; review new security releases regularly.
+Use the Node version in `.nvmrc` and npm 11.19 or newer:
 
 ```sh
+nvm install
+nvm use
 npm run security
 npm ci --ignore-scripts
 npm run check
 npm run demo -- --workers=10
 ```
 
-Dependencies are pinned in `package.json` and `package-lock.json`. `.npmrc` blocks
-install scripts and filters new releases for seven days. `npm run security` checks
-the lockfile, toolchain, and effective npm script/registry/exact-save/release-age
-settings before installing. Environment or duplicate-key overrides cannot silently
-weaken those checks. Only these non-secret values are queried; full npm config
-is never dumped. Explicit npm commands such as
-`npm test` still execute their named scripts. Build with `npm run build`; it removes
-stale output before emitting native ESM and declarations. Published consumers
-need no compiler. Development tests use Node's built-in TypeScript stripping;
-keep TypeScript syntax erasable (no enums or parameter properties).
+Dependencies are exactly pinned in `package.json` and `package-lock.json`.
+`.npmrc` blocks install scripts and filters releases younger than seven days.
+Run the security check before installation without CLI overrides; it validates
+the lockfile, toolchain and effective npm settings. CI also passes
+`--min-release-age=7` explicitly. Review the [supply-chain policy](supply-chain-security.md)
+before changing dependencies or release behavior.
 
-Run `npm run security` without npm CLI overrides. npm does not propagate
-`--min-release-age` CLI flags to scripts, so the check validates the persisted
-and inherited configuration, not a hidden flag on the parent command. CI uses
-`npm ci --ignore-scripts --min-release-age=7` explicitly. A successful check
-cannot prevent someone overriding policy in a separate later install command.
-
-After a package version bump, run `npm run release:sync` to regenerate the
-publish form's dropdown from `package.json`. Commit the updated workflow with
-both package files. `npm run check` includes a read-only `release:check` to catch
-a stale dropdown before merging; see [releasing](releasing.md).
-Release requests also check the version against npm before creating a tag. Run
-`node scripts/check-npm-version.mjs` for the same read-only registry check locally;
-it intentionally fails when the current version is already published. Ordinary
-`npm run check` uses mocked registry responses and does not require a new version.
+All authored source, scripts, tests and demos use the pinned stable TypeScript 7
+compiler with strict checks. Node runs `.ts` tooling through native type stripping;
+keep syntax erasable. `npm run typecheck` covers `src/`, `scripts/`, `tests/` and
+`vscode/`. Source policy rejects authored JavaScript. Generated `dist/` contains
+native ESM and declarations, with no maps or runtime loader required by consumers.
 
 ## Source layout
 
-Paths below are relative to this repository root.
+| Path                                                            | Responsibility                                                                    |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `src/index.ts`, `src/options.ts`                                | Playwright callbacks, configuration and final outcomes.                           |
+| `src/terminal.ts`, `src/layout.ts`, `src/colors.ts`             | Terminal output, Unicode widths, wrapping, colors and cell patches.               |
+| `src/workers.ts`, `src/worker-panel.ts`, `src/status-header.ts` | Logical worker state, cassette lanes and live status.                             |
+| `src/controls.ts`                                               | Input ownership, selection, inspection and display hold.                          |
+| `src/metrics*.ts`, `src/resource-display.ts`                    | Optional traffic counters, system CPU and resource display.                       |
+| `src/summary.ts`, `src/diagnostics.ts`, `src/format.ts`         | Final mix, private issue logs and diagnostic formatting.                          |
+| `src/demo.ts`, `src/demo-data.ts`                               | Synthetic journeys and timed demo events.                                         |
+| `src/integrations/`                                             | Configuration, routing, bounded snapshots, AI providers and Slack/Teams payloads. |
+| `src/ai-local/`, `src/ai-vscode/`                               | Opt-in CLI adapters and authenticated editor IPC.                                 |
+| `vscode/`                                                       | Separate VS Code companion and VSIX packager.                                     |
 
-| File                      | Responsibility                                                                                                  |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `src/index.ts`            | Public reporter class, Playwright callbacks, labels, diagnostics, and final outcomes.                           |
-| `src/options.ts`          | Public options type, defaults, environment precedence, and animation eligibility.                               |
-| `src/terminal.ts`         | Output, status markers, compact startup heading, retained-panel insertion, cell updates, and lifecycle cleanup. |
-| `src/layout.ts`           | ANSI-aware display widths, wrapping, truncation, and styled cell patches.                                       |
-| `src/colors.ts`           | Fixed palette and semantic status colors.                                                                       |
-| `src/workers.ts`          | Logical worker slots, attempt state, progress, and concurrency measurements.                                    |
-| `src/status-header.ts`    | One-line RUN activity, CPU, network, and elapsed-time fields with width-aware fallbacks.                        |
-| `src/controls.ts`         | Optional TTY keyboard ownership, runner selection, inspection, display hold, and input cleanup.                 |
-| `src/worker-panel.ts`     | Responsive runner lanes and compact worker chips.                                                               |
-| `src/metrics.ts`          | Optional worker fixture: Node HTTP socket counters and browser request-size observers.                          |
-| `src/metrics-monitor.ts`  | Total system CPU deltas, private network snapshots, combined worker byte rates, and stale-sample handling.      |
-| `src/resource-display.ts` | Time-based CPU/network damping and traffic history; independent of raw rate collection.                         |
-| `src/summary.ts`          | Responsive final mix, pass-rate bar, diagnostics links, and compact summary.                                    |
-| `src/diagnostics.ts`      | Atomic failed/flaky log, attempt output, attachments, and trace links.                                          |
-| `src/format.ts`           | Shared duration formatting and plain diagnostic text.                                                           |
-| `demo.mjs`                | Simulated events for interactive previews without application access.                                           |
+Keep the reporter dependency-free at runtime. Only the optional `/metrics` export
+loads the consuming project's Playwright peer. Integrations run after terminal
+cleanup; failures remain advisory and connectors fail independently. Local
+adapters are dynamically imported only by their selected route. See
+[local and CI connections](ai-providers.md) for consent and authentication rules.
 
-The build emits native ESM JavaScript and declarations in `dist/`. Keep runtime
-dependencies at zero and use type-only Playwright imports for reporter types.
-Keep lane colors tied to execution state, and drive progress from actual events.
-
-### Rendering contract
-
-Keep final-summary badges fixed-width and independent of emoji width settings.
-Every framed row must have the same display-cell width as its edges. Shorten
-long visible log paths by directory components, preserve the filename where it
-fits, and retain the complete hyperlink target. Wrap failure titles, source
-locations, and preformatted error/stack lines with hanging indentation.
-
-Keep completed results in the normal scrollback buffer and the live panel below
-them. Insert new results above the retained panel rather than clearing it on
-each completion. Animation ticks must patch changed cells while preserving
-unchanged text, styles, grapheme clusters, and display-cell alignment. Insert
-multi-line diagnostics in batches bounded by the space outside the panel.
-
-Finished attempts must leave the live table once listed. Retry waiting and idle
-slots have stationary reels, blank attempt labels, and `--:--` timing. The
-attempt column stays available after the first retry starts, keeping the table
-layout stable. Each new attempt gets its own activity ramp.
-
-Keep worker activity, resource meters, and elapsed time in one status line.
-Reduce graph widths before shortening labels or dropping entire optional fields;
-never wrap a field or clip a number. Preserve the per-slot handoff delay and
-smooth ramp from `LiveRun.loadFor`, independently of CPU and network samples.
-Network values share a decimal Mbit/s unit with two decimal places. CPU uses the
-total system 0–100% scale. Ease resources with elapsed time, keep system CPU live
-between tests, and count all worker byte deltas once per shared window.
-
-Claim stdin only for interactive animations on an unclaimed TTY. Keep input
-parsing isolated from the real stream, release listeners and raw mode on exit,
-and forward Ctrl+C through the normal interruption path. Selection and details
-must follow logical slots, clear completed titles, and fit in the height budget.
-Display hold suspends periodic redraws while tests and result output continue.
-Keep hints below the frame and maintain space for scrollback insertion.
-
-Keep one full-width worker row and a single table heading on wide terminals.
-Increasing the width must not regroup workers into side-by-side tables or
-shorten titles that fit in the available row. Use compact chips when the full
-table cannot fit vertically or the terminal is too narrow for readable titles.
-
-Use one unreferenced 120 ms timer, skip animation frames under stdout
-backpressure, and pause while a forwarded log line is incomplete. Commit resize
-recovery and oversized-output redraws immediately with their output. Stop the
-timer, remove the panel, and restore the cursor before the final summary and on
-reporter exit.
-
-## Verification
+## Build and verify
 
 ```sh
-npm run check           # security policy, lint, formatting, types, tests, tarball
+npm run check
 npx --no-install playwright install chromium
-npm run test:browser    # real local HTTP + Chromium + retained traces + metrics
-npm run bench           # synthetic render/diff timings, no browser or credentials
+npm run test:browser
+npm run bench
 npm audit --audit-level=high
 npm run pack
-npm run test:package -- ./playwright-mixtape-reporter-1.0.4.tgz
+npm run test:package -- ./playwright-mixtape-reporter-1.1.0.tgz
 ```
 
-`npm test` and `npm run typecheck` build first, so package self-references work in
-a fresh checkout without existing declarations. Tests cover terminal output, Unicode widths, retries,
-expected failures, interruptions, sharding, blob merges, diagnostic errors,
-streamed control-sequence filtering, file permissions, metrics teardown, and
-malicious/malformed archive and dependency-policy fixtures. Secret fixtures are
-synthetic; do not read real credentials to exercise the scanner.
-Manual-publication regressions use synthetic GitHub responses to verify version
-and actor checks, immutable tags, credential separation, dispatch and failures.
-They never create real tags, dispatch workflows or publish packages.
-The ten-worker pseudo-terminal test requires the POSIX `script` utility and is
-skipped on Windows. HTTP tests bind only to loopback. Sandboxed environments may
-need to allow local server binding and pseudo-terminals.
+`npm run check` includes policy, release-choice validation, lint, formatting,
+strict types, regressions, package-consumer checks and the companion build/archive
+check. Tests cover terminal semantics, retries, interruptions, sharding,
+diagnostics, metrics, filtering, authentication and malformed artifacts. Use
+synthetic secrets and providers; never read real credentials for test fixtures.
+The ten-worker PTY test needs the POSIX `script` utility and is skipped on Windows.
+HTTP/IPC tests require permission to bind local servers in sandboxed environments.
 
-`npm run pack` builds and inspects an archive; bare `npm pack` does neither
-validation nor building because this project has no lifecycle hooks.
-`npm run test:package` expects a current build. Without a path it creates a temporary
-tarball; with a path it verifies those exact bytes against the workspace build.
-It checks the archive inventory and content, installs into a consumer **outside**
-this repository, and
-checks public imports, TypeScript declarations, both Playwright config formats,
-and actual execution. It seeds the consumer with the reviewed dependency lockfile
-and reuses tarballs from the npm cache populated by `npm ci`; use the same cache
-setting for both commands. npm may fetch registry metadata for peer/age checks.
-The resulting dependency identities and integrity must still match the reviewed
-lockfile before any installed code executes. This catches mistakes
-that source imports and monorepo symlinks can conceal.
+Build with `npm run build`; it removes stale output before emitting ESM and
+declarations. Tests and typechecks build first so package self-references work in
+a clean checkout. `npm run pack` builds and inspects actual tarball bytes against
+the exact inventory in `scripts/artifact-policy.ts`. Bare `npm pack` performs
+neither build nor inspection because lifecycle hooks are disabled.
 
-CI checks the exact Node 22.23.4 minimum, current Node 22/24/26 lines, and Node 24
-on macOS and Windows. Chromium has a separate Linux smoke job. These jobs must
-pass in GitHub before the first release; local macOS validation alone does not
-prove the other platforms.
+Test the resulting archive by explicit path. The consumer check compares its
+contents with the reviewed build, installs outside the checkout, verifies
+dependency identities/integrity and exercises exports, types, config formats and
+Playwright execution. Reuse the npm cache populated by `npm ci`; peer/release-age
+checks may still fetch registry metadata. Do not rebuild or repack after testing
+the release artifact.
 
-## Style and review
+`npm run build:vscode` emits the separate companion under `vscode/dist/`.
+`npm run pack:vscode` builds and verifies its exact VSIX inventory without a
+packaging dependency. Extension output stays outside the npm archive;
+`@types/vscode` is development-only. See the [companion guide](../vscode/README.md).
 
-Use `npm run format` for Prettier and `npm run lint` for Oxlint. TypeScript strict
-checks include unchecked indexes, optional properties, unused variables and
-parameters, return paths, and switch fallthrough. Keep lint suppressions narrow
-and explained; Playwright's empty fixture destructuring is intentional.
+CI covers supported Node lines, macOS/Windows checks and a Linux Chromium smoke
+job. A local pass does not verify another platform or a live provider account.
 
-The reporter entry point uses only Node built-ins at runtime. Only the optional
-`/metrics` export loads the existing `@playwright/test` peer. Avoid adding runtime
-dependencies unless their benefit justifies the cost and maintenance.
+After a version bump, run `npm run release:sync` and commit the generated publish
+choice with both package files. `release:check` detects drift.
+`node scripts/check-npm-version.ts` checks npm version ordering without changing
+the repository. Follow [releasing](releasing.md) for exact-artifact publication.
 
-Update the usage reference and regression tests when changing observable
-behavior. For terminal changes, preview six and ten workers, resize the terminal,
-and confirm completed results stay in scrollback and the cursor returns on exit.
-The benchmark reports rendering cost separately from terminal I/O; compare on
-the same machine and runtime. Do not treat its numbers as end-to-end overhead.
+## Demo media
 
-See [performance](performance.md) for budgets and benchmark interpretation,
-[supply-chain security](supply-chain-security.md) for update policy and incident
-analysis, and [releasing](releasing.md) for exact-artifact publication. Agent and
-maintainer invariants are recorded in [AGENTS.md](../AGENTS.md).
+Regenerate README screenshots and the animation on macOS/Linux with Python 3,
+the reviewed development dependencies and Chromium:
+
+```sh
+npx --no-install playwright install chromium
+npm run screenshots
+```
+
+`scripts/capture-demo.ts` records real PTY output from the synthetic demo and
+replays it with Playwright's bundled terminal renderer and video encoder. It
+captures the live deck, final AI example, B&W summary and `docs/assets/demo.webm`.
+No AI or messaging service is called. Review the helper when updating Playwright,
+since bundled renderer asset names can change.
+
+`--speed=0.25` through `--speed=8` scales demo starts, execution, retries and
+handoffs together. Automated smoke checks use `--speed=8`. Inspect generated media
+for clipping or private data. Assets remain in the repository and are excluded
+from npm; README image URLs reference the default branch.
+
+`.github/FUNDING.yml` controls the Sponsors link. Configure the maintainer's
+[GitHub Sponsors account](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/displaying-a-sponsor-button-in-your-repository)
+separately.
+
+## Rendering and review
+
+Preserve display-cell widths, grapheme clusters and ANSI styles. Summary badges
+must keep framed rows aligned; failure titles, paths and stacks use hanging
+indentation. Shorten visible paths by directory components while preserving
+filenames and complete hyperlink targets.
+
+Completed results stay in scrollback above the retained live panel. Insert
+results rather than clearing the panel, and patch only changed cells. Idle and
+retry-waiting reels remain stationary; each running attempt gets its own activity
+ramp. Keep logical slots stable across worker-process restarts.
+
+Use one full-width worker row per lane. Fall back to compact chips for narrow or
+short terminals. Worker activity, resource meters and elapsed time share one
+status line without wrapping numbers. Preserve the per-slot handoff delay,
+time-based resource smoothing and shared traffic-sampling window.
+
+Claim stdin only for an available interactive TTY. Release listeners/raw mode on
+exit; selection follows logical slots, completed titles clear and display hold
+pauses redraws while tests continue. Keep space for scrollback insertion.
+
+Retain one unreferenced 120 ms display timer, skip frames under backpressure and
+pause while a forwarded log line is incomplete. Stop animation and restore the
+cursor before the final summary and reporter exit.
+
+Oxlint and Oxfmt use the committed `.oxlintrc.json` and `.oxfmtrc.json` configurations:
+
+```sh
+npm run lint
+npm run lint:fix
+npm run format
+npm run format:check
+```
+
+`npm run check` enforces lint and formatting in CI. Formatting preserves the
+existing quote, indentation and line-width settings; generated files and release
+archives are excluded. Import and package-field sorting remain disabled.
+
+The workspace recommends the official Oxc VS Code extension for format-on-save
+and lint fixes on explicit saves. CLI checks use the same committed configuration.
+
+Keep lint at zero warnings. Update usage and
+meaningful regressions for observable changes. Preview six and ten workers,
+resize the terminal and verify scrollback/cursor cleanup after rendering changes.
+Compare benchmarks on the same machine/runtime; synthetic render/diff cost
+excludes terminal I/O, test execution and optional metrics sampling.
+
+See [performance](performance.md) for budgets and [AGENTS.md](../AGENTS.md) for
+the complete maintainer invariants.
