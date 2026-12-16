@@ -32,6 +32,45 @@ const data: Summary = {
     },
 };
 
+test('AI and delivery sections preserve cassette framing, colors and narrow Unicode widths', () => {
+    const integrations = {
+        analysis:
+            '- Review the shared setup 🎵.\n- Verify the recovered retries and the booking availability preconditions.',
+        notices: [
+            'Slack: sent.',
+            'Teams: delivery failed; test outcome unchanged.',
+        ],
+    };
+    for (const theme of ['cassette', 'compact'] as const)
+        for (const colorMode of ['color', 'bw'] as const)
+            for (const columns of [24, 32, 48, 80, 120]) {
+                const options = resolveOptions({ theme, colorMode });
+                const output = renderSummary(
+                    { ...data, integrations },
+                    options,
+                    new Terminal(options),
+                    columns,
+                );
+                const plain = stripVTControlCharacters(output);
+                assert.ok(
+                    plain
+                        .replaceAll(/[│|]/g, ' ')
+                        .replaceAll(/\s+/g, ' ')
+                        .includes('Review the shared setup'),
+                );
+                assert.match(plain, /Slack: sent/);
+                if (theme === 'cassette') {
+                    for (const line of output.trimEnd().split('\n'))
+                        assert.ok(
+                            displayWidth(line) < columns,
+                            `${columns}: ${line}`,
+                        );
+                }
+                if (colorMode === 'bw')
+                    assert.equal(output.includes('\u001b'), false);
+            }
+});
+
 test('renders a responsive final mix with semantic counts, runtime and complete diagnostics paths in color and BW', () => {
     for (const colorMode of ['color', 'bw'] as const) {
         const options = resolveOptions({ colorMode });

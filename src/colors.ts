@@ -1,5 +1,10 @@
 export type Status =
-    'passed' | 'failed' | 'flaky' | 'skipped' | 'interrupted' | 'notRun';
+    | 'passed'
+    | 'failed'
+    | 'flaky'
+    | 'skipped'
+    | 'interrupted'
+    | 'notRun';
 export type Tone =
     | 'lavender'
     | 'teal'

@@ -1,3 +1,6 @@
+import { validateIntegrations } from './integrations/config.ts';
+import type { IntegrationsOptions } from './integrations/types.ts';
+
 export interface MixtapeReporterOptions {
     /** Heading above the run. Default: Playwright Mixtape Reporter. */
     title?: string;
@@ -27,6 +30,8 @@ export interface MixtapeReporterOptions {
     redactDiagnosticText?: (text: string) => string;
     /** Maximum issue-log UTF-8 bytes, including a truncation notice; at least 1024. Default: 10 MiB. Excludes traces. */
     maxDiagnosticBytes?: number;
+    /** Explicit opt-in AI analysis and Slack/Teams result delivery. Disabled by default. */
+    integrations?: IntegrationsOptions | false;
     /** Compatibility alias for forcing ANSI color on/off; prefer colorMode. */
     colors?: boolean;
     /** Compatibility alias for showLogs. */
@@ -49,6 +54,7 @@ export interface ResolvedOptions {
     includeOutputInDiagnostics: boolean;
     redactDiagnosticText?: (text: string) => string;
     maxDiagnosticBytes: number;
+    integrations?: IntegrationsOptions;
 }
 
 function choice<T extends string>(
@@ -145,6 +151,7 @@ export function resolveOptions(
         options.animations ??
         booleanEnv('PLAYWRIGHT_MIXTAPE_ANIMATIONS') ??
         true;
+    const integrations = validateIntegrations(options.integrations);
     return {
         title: options.title ?? 'Playwright Mixtape Reporter',
         theme,
@@ -180,5 +187,6 @@ export function resolveOptions(
             ? { redactDiagnosticText: options.redactDiagnosticText }
             : {}),
         maxDiagnosticBytes: options.maxDiagnosticBytes ?? 10 * 1024 * 1024,
+        ...(integrations ? { integrations } : {}),
     };
 }

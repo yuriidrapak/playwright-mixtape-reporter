@@ -6,7 +6,6 @@ import type { ResourceDisplay } from './resource-display.ts';
 type Paint = (value: string, tone: Tone) => string;
 const levels = ['·', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 
-/** Each slot keeps its original handoff delay and smooth new-attempt ramp. */
 function activity(run: LiveRun, cells: number, paint: Paint): string {
     let graph = '';
     for (let cell = 0; cell < cells; cell++) {

@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.1.0 — 2026-12-15
+
+- Support Bun 1.4.5+ alongside Node.js with the same reporter, demo and
+  Playwright configuration. Test both runtimes against the installed package.
+- Add opt-in OpenAI, Anthropic and custom AI analysis, with independent Slack
+  and Teams delivery, redaction, dry runs and per-destination analysis controls.
+- Add local/CI routing, a separately packaged VS Code model companion and trusted
+  Codex, Claude Code and Copilot CLI connections on macOS/Linux.
+- Add the `playwright-mixtape-reporter/integrations` export for configuration
+  types and Slack/Teams payload builders.
+- Refresh the demo with distinct scenarios, staggered timing, retries, playback
+  speed controls and an animation recording.
+- Move the installed demo from `demo.mjs` to `dist/demo.js`.
+- Standardize source, tests and tooling on strict TypeScript 7 and extend package
+  verification to the new modules and VS Code companion.
+- Configure Oxlint and Oxfmt for linting and formatting, replacing Prettier.
+- Require Node 22.24.0+, 24.24.0+ or 26.15.0+ following the December security release.
+
 ## 1.0.4 — 2026-10-25
 
 - Check the committed package version against all stable versions on npm before
@@ -44,8 +62,5 @@
 - Separate build and OIDC publish jobs with digest verification of the tested tarball.
 - Contributor/agent guidance, incident analysis, and performance measurement docs.
 
-Requires patched Node 22.23.4+, 24.22.1+, or 26.12.1+ on those release lines,
-and Playwright Test 1.64.1–1.x. The earlier unpublished
-workspace prototype used a different name. Configuration now uses
-`playwright-mixtape-reporter`, `MixtapeReporterOptions`, `PLAYWRIGHT_MIXTAPE_*`,
-`mixtapeMetrics`, and `test-results/mixtape-reporter/issues.log`.
+Requires patched Node 22.24.0+, 24.24.0+, or 26.15.0+ on those release lines,
+and Playwright Test 1.64.1–1.x.

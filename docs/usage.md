@@ -2,6 +2,26 @@
 
 [Package README](../README.md) · [Development guide](https://github.com/yuriidrapak/playwright-mixtape-reporter/blob/main/docs/development.md)
 
+## Node.js and Bun
+
+Use the same Playwright config, reporter options and imports with either runtime.
+The package ships compiled ESM and TypeScript declarations.
+
+| Runtime    | Playwright Test                           | Install Chromium for browser tests                    |
+| ---------- | ----------------------------------------- | ----------------------------------------------------- |
+| Node.js    | `npx playwright test`                     | `npx playwright install chromium`                     |
+| Bun 1.4.5+ | `bunx --bun --no-install playwright test` | `bunx --bun --no-install playwright install chromium` |
+
+For Bun, install both packages with
+`bun add -d playwright-mixtape-reporter @playwright/test`.
+The [Bun launcher](https://bun.com/docs/pm/bunx) honors Playwright's Node
+shebang by default. Put `--bun` before `playwright` to select Bun and
+`--no-install` to require the installed CLI. Use Playwright Test for the specs.
+Bun's built-in test runner uses a separate reporting API.
+
+In the examples below, you can replace `npx playwright` with
+`bunx --bun --no-install playwright`, including for sharding and merging reports.
+
 ## Configuration reference
 
 Pass options as the second item of the Playwright reporter tuple:
@@ -48,6 +68,222 @@ export default defineConfig({
 | `includeOutputInDiagnostics` | `boolean`                   | `true`                                       | Include captured stdout/stderr in the issue log; independent of terminal logging.                                            |
 | `redactDiagnosticText`       | `(text: string) => string`  | Unset                                        | Synchronously transform each plain-text issue-log line. Does not change terminal output, other reporters, or trace contents. |
 | `maxDiagnosticBytes`         | `number`                    | `10485760` (10 MiB)                          | Maximum UTF-8 issue-log bytes, including a truncation notice. Safe integer of at least 1024; excludes trace files.           |
+
+The `integrations` option accepts `IntegrationsOptions | false` and is disabled
+by default. Configure it as described below.
+
+### AI analysis and Slack / Teams
+
+AI and delivery are independent opt-in modules. Existing cassette/compact themes,
+colors, live workers and B&W output retain their appearance. Analysis adds an
+`AI ANALYSIS` section to the final mix; delivery notices use `INTEGRATIONS`.
+Suggestions and integration errors never change Playwright's outcome or exit
+code. With integrations disabled, completion remains synchronous without requests.
+
+Configure only the modules you need. This example enables each module only when
+its settings are explicitly supplied. The reporter does not load environment
+files, discover credentials or infer CI metadata.
+
+```ts
+import { defineConfig } from '@playwright/test';
+import type { MixtapeReporterOptions } from 'playwright-mixtape-reporter';
+
+const options = {
+  theme: 'cassette',
+  integrations: {
+    ai:
+      process.env.OPENAI_API_KEY && process.env.MIXTAPE_AI_MODEL
+        ? {
+            provider: 'openai',
+            apiKey: process.env.OPENAI_API_KEY,
+            model: process.env.MIXTAPE_AI_MODEL,
+          }
+        : false,
+    slack: process.env.SLACK_WEBHOOK_URL
+      ? { webhookUrl: process.env.SLACK_WEBHOOK_URL, includeAi: true }
+      : false,
+    teams: process.env.TEAMS_WORKFLOW_URL
+      ? {
+          webhookUrl: process.env.TEAMS_WORKFLOW_URL,
+          includeAi: false,
+          when: 'on-failure',
+        }
+      : false,
+    context: { environment: 'staging', branch: 'main' },
+    redactText: (text) => text.replace(/customer@example\.test/g, '[email]'),
+  },
+} satisfies MixtapeReporterOptions;
+
+export default defineConfig({
+  reporter: [['playwright-mixtape-reporter', options]],
+});
+```
+
+Omit `ai` or set it to `false` to send plain results. A connector's
+`includeAi: false` omits analysis from that destination while retaining it in the
+terminal or other connector. Omit connectors or set them to `false` for analysis
+only. Provider failures produce a notice and delivery continues with plain
+results. Connectors fail independently. Analysis runs once after the live timer,
+input ownership and cursor have been released; connectors then run in parallel.
+
+| AI option        | Values / behavior                                                                                          |
+| ---------------- | ---------------------------------------------------------------------------------------------------------- |
+| `provider`       | Required: `'openai'`, `'anthropic'`, or `'custom'`.                                                        |
+| `apiKey`         | Required for OpenAI/Anthropic; supplied explicitly from trusted configuration.                             |
+| `model`          | Required for OpenAI/Anthropic; select a model available to your account.                                   |
+| `analyze`        | Required for custom: `(report: RunReport, context: { signal: AbortSignal }) => string \| Promise<string>`. |
+| `when`           | `'on-failure'` (default) or `'always'`. Includes flaky runs, interrupted/timed-out runs and global errors. |
+| `timeoutMs`      | Default `30000`; integer from `1` to `120000`.                                                             |
+| `showInTerminal` | Default `true`; set `false` for analysis only in connectors that request it.                               |
+
+For editor sign-in and a separate CI API route, use a routed AI configuration:
+
+```ts
+ai: {
+  mode: 'auto',
+  local: () => ({
+    transport: 'vscode',
+    connectionFile: process.env.MIXTAPE_VSCODE_CONNECTION!,
+  }),
+  ci: () => ({
+    transport: 'api',
+    provider: 'openai',
+    apiKey: () => process.env.OPENAI_API_KEY,
+    model: () => process.env.MIXTAPE_AI_MODEL,
+  }),
+  onUnavailable: 'plain-results',
+}
+```
+
+Install the separately built companion and run **Mixtape: Connect AI Analysis**
+to choose an advertised VS Code model and approve access. Set the explicit
+connection-file path copied by that command; it is never discovered automatically.
+Only the selected branch and its callbacks run. `CI` values `false`, `0`, `no`,
+`off` and empty values select local mode; explicit `mode: 'local'` or `'ci'`
+overrides detection. The CI branch accepts API connections only. Missing selected
+settings, disconnected editors and provider errors retain plain results without
+trying another account. Dry runs resolve neither branch.
+
+Local official CLI connections use `transport: 'cli'`, a `codex`, `claude` or
+`copilot` provider, `auth: 'existing-login'` and explicit
+`execution: 'trusted-client'` on macOS/Linux. The default `snapshot-only` CLI
+mode returns unavailable without starting a process: current clients can retain
+managed tools/hooks. Trusted-client execution is not a sandbox. See the
+[full local sign-in and CI connection guide](https://github.com/yuriidrapak/playwright-mixtape-reporter/blob/main/docs/ai-providers.md) for installation,
+supported surfaces, privacy boundaries and complete configuration.
+
+Built-in providers use the runtime's native `fetch` without SDK dependencies.
+[OpenAI Responses](https://developers.openai.com/api/reference/resources/responses/methods/create)
+with `store: false`, or
+[Anthropic Messages](https://platform.claude.com/docs/en/api/messages/create)
+with API version `2026-10-21`. Requests have no tools, repository access or
+automatic retries. Provider data policies apply; `store: false` does not promise
+zero retention.
+
+An application-owned AI service can use a custom callback:
+
+```ts
+import type { AiOptions } from 'playwright-mixtape-reporter';
+
+const ai = {
+  provider: 'custom',
+  timeoutMs: 15000,
+  analyze: async (report, { signal }) => {
+    // Supply your trusted service implementation and honor signal.
+    return yourAnalysisService(report, { signal });
+  },
+} satisfies AiOptions;
+```
+
+Custom callbacks receive a separate snapshot and cannot mutate reporter counts.
+They are trusted code with consumer privileges; honor the abort signal to release
+resources. A timeout stops waiting for asynchronous work, but cannot interrupt
+synchronous JavaScript. Optional CLI execution requires an explicit trusted-client
+route; the reporter never discovers credentials or reads repository source.
+
+| Connector option  | Values / behavior                                                                                    |
+| ----------------- | ---------------------------------------------------------------------------------------------------- |
+| `webhookUrl`      | Required HTTPS URL without embedded credentials or a fragment. Keep it in CI secrets.                |
+| `when`            | `'always'` (default) or `'on-failure'`; flaky runs and global errors also trigger delivery.          |
+| `includeAi`       | Default `true`; includes successful analysis only when AI is configured and runs.                    |
+| `includeFailures` | Default `false`; opt in to bounded issue titles/errors in addition to counts/context.                |
+| `timeoutMs`       | Default `10000`; integer from `1` to `120000`. One attempt per connector, without automatic retries. |
+
+Slack uses an
+[incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/)
+with Block Kit. Dynamic content uses plain-text blocks to prevent mentions or
+Markdown commands. Teams uses a
+[Workflows webhook](https://learn.microsoft.com/en-us/microsoftteams/platform/webhooks-and-connectors/how-to/add-incoming-webhook)
+with an Adaptive Card and escaped Markdown. Create a workflow using **When a
+Teams webhook request is received**, choose URL-based access compatible with your
+deployment, and supply its generated URL. Tenant-authenticated workflows need a
+custom application integration. Retired Office 365 connector webhooks are not
+supported. Cards make no remote chart/image requests.
+
+Shared `integrations.context` accepts `environment`, `branch`, `runUrl` and
+`reportUrl`. Links must use HTTPS, have no embedded credentials or fragment, and
+be at most 1000 characters. Only configured links become buttons. Each shard
+sends its own summary with its shard number; configure delivery on the merged
+run instead for one combined message.
+
+AI receives totals, outcome, duration, context, up to 15 issue titles/projects
+and two error messages per issue (500 code points each), plus five global errors.
+A flaky test uses its most recent unexpected attempt. Issue summaries also share
+a 20 KiB JSON budget, with omitted issues counted. Snapshots exclude stdout,
+stderr, attachments, screenshots, traces, source files and explicit source-location
+fields. Titles and errors may still contain paths, secrets or personal data.
+Connectors omit issue text by default; `includeFailures` includes at most five
+issues and two global errors. AI output is capped at 1800 code points.
+
+`integrations.redactText` transforms outgoing text and AI responses independently
+of `redactDiagnosticText`. Snapshot redaction failures cancel integrations before
+requests. Model-output redaction failures omit analysis while retaining plain
+delivery. This callback is application-controlled transformation, not automatic
+secret detection. It does not redact terminal failures, diagnostics, other
+reporters or traces. Review data and service policies before enabling delivery.
+Keys and webhook URLs are not included in snapshots or passed to the redactor.
+Errors never echo keys, URLs or response bodies.
+
+Set `integrations.dryRun: true` to validate configuration and show intended
+delivery without invoking AI or making requests. Pure payload builders accept a
+sanitized `RunReport` for application-owned previews:
+
+```ts
+import {
+  createSlackPayload,
+  createTeamsPayload,
+  type RunReport,
+} from 'playwright-mixtape-reporter/integrations';
+
+function preview(report: RunReport, analysis?: string) {
+  return {
+    slack: createSlackPayload(report, analysis, { includeAi: true }),
+    teams: createTeamsPayload(report, analysis, { includeAi: false }),
+  };
+}
+```
+
+HTTP response reads are capped at 64 KiB. Requests use configurable timeouts and
+reject redirects. Local tests and dry runs need no service credentials.
+`showLogs: false` and `outputFile: false` do not disable integrations; set
+`integrations: false` to disable them.
+
+### Demo previews
+
+Run the installed demo without browsers, credentials or network calls:
+
+```sh
+node node_modules/playwright-mixtape-reporter/dist/demo.js --workers=10 --scenario=failed --ai
+bun node_modules/playwright-mixtape-reporter/dist/demo.js --workers=10 --scenario=failed --ai
+```
+
+`--workers` accepts 1–64 (default 6). `--scenario` is `passed` (default) or
+`failed`; the latter requires at least two workers and adds an intentional
+transfer-quote failure. Both include a recovered retry and a skip. `--ai` adds
+fixed illustrative suggestions. `--color-mode` accepts `auto`, `color` or `bw`.
+Use `--speed=2` for double speed or `--speed=0.5` for a slower walkthrough;
+the supported range is 0.25–8. From a source checkout, use `npm run demo --`
+or `bun run demo:bun` with the same options.
 
 ### Environment variables
 
@@ -104,35 +340,12 @@ Forcing color does not bypass the TTY, CI, or theme requirements. Other nonempty
 
 ## Appearance and alignment
 
-The cassette theme uses a fixed ANSI 256-color palette:
+The cassette theme uses teal running lanes, green passed results, red failures,
+yellow flaky results and lavender skipped results. Reels spin while a test runs.
+The `compact` theme uses a static layout without a live deck.
 
-| Role                                     | Color           |
-| ---------------------------------------- | --------------- |
-| Deck structure and skipped tests         | Lavender        |
-| Running lanes                            | Teal            |
-| Main text                                | Cream           |
-| Passed tests                             | Green           |
-| Live timing, attempts, and interruptions | Amber           |
-| Completed-result durations               | Bright cyan     |
-| Failed tests                             | Red             |
-| Flaky tests                              | Yellow          |
-| Secondary text and inactive lanes        | Muted blue-gray |
-
-Colors communicate state and role. The two dot-matrix reels spin only while a
-worker runs a test. The `compact` theme uses the original static heading and basic ANSI
-status colors without a live deck. Completed result lines and outcome counters
-use green for passed, yellow for flaky, and red for failed results in color mode.
-Completed-result durations use contrasting bright cyan, including parentheses.
-B&W mode retains its plain output.
-
-Completed test entries have a fixed icon column followed by one separator space
-and the description. Skipped tests use `⏩`, a default emoji-presentation marker,
-to avoid variation-selector width differences. There is no extra dash
-between the icon and the test identifier.
-Continuation lines start under the description, including for skipped icons and
-ASCII markers. The formatter measures display cells, preserving emoji,
-combining characters, and wide characters while wrapping. Very long unbroken
-strings are split to fit. Wrapping uses stdout's column count, falling back to
+Titles and errors wrap to the terminal width with aligned continuation lines.
+Unicode display widths are preserved; streams without a reported width use
 80 columns.
 
 For plain output, set `colorMode: 'bw'`. This forces ASCII markers and removes
@@ -162,30 +375,10 @@ The header describes concurrent test execution and elapsed runtime:
 6/6 RUN ██████ │ 00:52
 ```
 
-`RUN` counts assigned Playwright test attempts, including test-scoped setup
-and teardown. Each activity cell represents a worker in parallel-slot order. Completing an
-attempt clears that worker's bar immediately. Each new attempt starts with an
-empty 120 ms handoff frame, then smoothly fills through `▁▂▃▄▅▆▇` over 720 ms.
-Back-to-back tests always start a fresh ramp instead of carrying a full bar from
-the previous test. Idle workers and retry waiting stay empty (`·`). The activity
-graphic illustrates test lifecycle events; it does not sample CPU usage. On
-smaller terminals, slots are grouped using the highest level in each group and
-header details shorten to fit on one line.
-
-For example, two executing attempts in a six-worker run can look like this:
-
-```text
-2/6 RUN █▄···· │ 00:52
-```
-
-The first worker has reached full activity, the second is filling for a new
-attempt, and the remaining four slots are inactive. A full bar means that a
-test attempt is assigned; it is not a CPU-utilization measurement.
-
-The two dot-matrix reels rotate while the test executes and stop for idle,
-waiting, and completed attempts. Colors retain their fixed meaning. The compact
-display omits worker ID, state, completed-attempt totals, and the graphic column
-heading, leaving more room for the test title.
+`RUN` counts assigned attempts, including test-scoped setup and teardown. Activity
+bars ramp at each new attempt and clear on completion; they represent worker
+state rather than CPU utilization. Idle workers and retry waiting remain empty.
+Narrow terminals group activity cells to fit.
 
 ### Keyboard inspection
 
@@ -253,36 +446,22 @@ export const test = mergeTests(domain, resources);
   instrumented test-worker processes** in one shared time window, including
   fixture traffic between tests and the final snapshots of replaced retry
   workers. Each byte delta is counted once; unchanged snapshots contribute zero.
-  These rates include HTTP headers. Node HTTP/HTTPS socket counters cover Playwright API requests,
+  These rates include HTTP headers. The runtime's HTTP/HTTPS socket counters cover Playwright API requests,
   including contexts created by your API clients. Browser traffic uses
   [Playwright request sizes](https://playwright.dev/docs/api/class-request#request-sizes)
   from completed requests in the built-in `context`/`page` fixtures. Completed
   browser downloads appear in the interval when they finish.
-- Network values always use **decimal Mbit/s** (1 Mbit = 1,000,000 bits; 8 bits = 1 byte), with a
-  shared unit and two decimals. The teal sparkline scrolls every 240 ms and
-  shows recent combined upload/download rates on a fixed scale up to 8 Mbit/s
-  (larger rates fill the graph; numeric values remain uncapped). Its shape
-  changes with measured traffic; there is no decorative
-  random motion or changing graph scale.
+- Network values use **decimal Mbit/s** (1 Mbit = 1,000,000 bits). The sparkline
+  shows measured combined traffic on a fixed scale up to 8 Mbit/s; numeric values
+  remain uncapped.
 - These are application HTTP rates, not network-interface utilization. They
   exclude TLS/TCP framing, WebSocket payloads, native `fetch`/Undici traffic,
   subprocess traffic, and unfinished or failed browser downloads.
-- Snapshots are collected about once per second; display values ease toward
-  them on the existing 120 ms animation tick. Network rates use a 1-second
-  rise and 2.4-second fall time constant; CPU uses 0.6/1.2 seconds. A burst
-  followed by an empty sampling interval therefore settles gradually instead
-  of flickering to zero. These are smoothed rates, not instantaneous values.
-  The retained panel patches changed cells without repainting completed
-  results. CPU continues to reflect the system even with no assigned tests;
-  network follows worker byte activity and settles toward zero when traffic stops.
-  `NET --` means an active worker has no metrics fixture or its snapshot is older
-  than 2.5 seconds. CPU remains visible independently. `CPU(SYS) --` means that
-  OS CPU counters are unavailable or a second sample is still pending.
-- Worker count, the per-worker handoff animation, CPU, network, and elapsed
-  time share one compact status line. Narrow terminals shorten graphs first,
-  then resource labels or fields; worker activity and elapsed time take priority.
-  Optional fields disappear as complete units instead of wrapping or clipping
-  a numeric value. Meter graphs never add an extra row.
+- Measurements are sampled about once per second and smoothed for display.
+  `NET --` means an active worker has no fixture or its snapshot is stale.
+  `CPU(SYS) --` means counters are unavailable or awaiting a second sample.
+  Narrow terminals shorten or hide optional metric fields to keep the header
+  on one line.
 
 For additional browser contexts created manually, register each one:
 
@@ -341,27 +520,12 @@ wrapped title.
 
 ### Smooth terminal updates
 
-The live display updates automatically with `animations: true`; no extra option
-is needed for incremental rendering.
+The deck patches changed cells while completed attempts remain in scrollback.
+Partial forwarded log lines pause animation until the line ends. The cursor and
+terminal input are restored before the final summary.
 
-- Completed attempts are inserted above the existing panel and remain in normal
-  terminal scrollback. Printing a result does not clear and recreate the panel.
-- Animation ticks patch changed cells, such as reels, activity bars, counts, and
-  elapsed time. Unchanged test titles and completed result entries stay steady.
-- A finished title leaves the live table when its result is printed. Idle slots
-  show `awaiting test`; a failed attempt scheduled for retry shows `waiting for retry`.
-- Supporting terminals present each update as one synchronized frame. Other
-  terminals still receive the same cell updates and line insertions.
-- Incomplete forwarded log lines pause animation until the line ends. Resize
-  recovery and unusually oversized output can redraw the panel immediately,
-  instead of clearing it and waiting for the next timer tick.
-- The cursor is hidden while the panel is active and restored when it stops.
-  Final cleanup removes the panel before the summary.
-
-For static output, set `animations: false` or leave the explicit option unset
-and set `PLAYWRIGHT_MIXTAPE_ANIMATIONS=false`. Static output retains result
-colors according to `colorMode`. CI, redirected output, and B&W disable animation
-automatically, as described in [automatic color and animation](#automatic-color-and-animation).
+Set `animations: false` for static output. CI, redirected output and B&W disable
+animation automatically; colors still follow `colorMode`.
 
 ## Results and summary
 

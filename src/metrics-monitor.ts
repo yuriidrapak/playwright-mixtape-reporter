@@ -24,7 +24,8 @@ export interface ResourceLoad {
 /** Utilization across all logical CPUs, independent of test-worker activity. */
 export class SystemCpu {
     private previous:
-        { total: number; idle: number; cores: number } | undefined;
+        | { total: number; idle: number; cores: number }
+        | undefined;
     value = 0;
     available = false;
     private readonly read: () => readonly Pick<CpuInfo, 'times'>[];

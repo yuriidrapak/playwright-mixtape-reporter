@@ -5,6 +5,7 @@ import type { Terminal } from './terminal.ts';
 import type { ResolvedOptions } from './options.ts';
 import type { IssueLog } from './diagnostics.ts';
 import { singleLine } from './format.ts';
+import type { IntegrationResult } from './integrations/types.ts';
 
 export interface Summary {
     counts: Record<Status, number>;
@@ -14,6 +15,7 @@ export interface Summary {
     globalErrors: number;
     log?: IssueLog;
     logError?: string;
+    integrations?: IntegrationResult;
 }
 
 export function renderSummary(
@@ -60,6 +62,12 @@ export function renderSummary(
                 ? 'Issue log truncated at configured byte limit.\n'
                 : '') +
             (data.logError ? `Issue log unavailable: ${data.logError}\n` : '') +
+            (data.integrations?.analysis
+                ? `\nAI failure analysis (suggestions):\n${indentAnalysis(data.integrations.analysis, Math.max(12, columns - 1))}`
+                : '') +
+            (data.integrations?.notices.length
+                ? `\n${data.integrations.notices.join('\n')}\n`
+                : '') +
             terminal.rule() +
             '\n'
         );
@@ -145,6 +153,15 @@ export function renderSummary(
                 ),
             );
     }
+    if (data.integrations?.analysis) {
+        edge(mono ? '+' : '├', 'AI ANALYSIS', mono ? '+' : '┤');
+        row('Suggestions; verify against test evidence.');
+        for (const line of data.integrations.analysis.split('\n')) row(line);
+    }
+    if (data.integrations?.notices.length) {
+        edge(mono ? '+' : '├', 'INTEGRATIONS', mono ? '+' : '┤');
+        for (const notice of data.integrations.notices) row(notice);
+    }
     lines.push(
         terminal.paint(
             (mono ? '+' : '╰') +
@@ -154,4 +171,11 @@ export function renderSummary(
         ),
     );
     return lines.join('\n') + '\n';
+}
+
+function indentAnalysis(analysis: string, columns: number): string {
+    return analysis
+        .split('\n')
+        .map((line) => hangingIndent('  ', line, columns))
+        .join('');
 }

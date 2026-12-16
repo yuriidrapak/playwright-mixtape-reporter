@@ -3,24 +3,28 @@
 This is an MIT-licensed Playwright terminal reporter. Keep the shipped reporter
 dependency-free apart from the consuming project's Playwright peer. Read
 [development](docs/development.md), [security](SECURITY.md), and the
-[incident analysis](docs/supply-chain-security.md) before changing release or
+[supply-chain controls](docs/supply-chain-security.md) before changing release or
 dependency behavior. User instructions define the authorized scope.
 
 ## Toolchain and normal validation
 
-- Use a maintained, patched runtime: Node 22.23.4+, 24.22.1+, or 26.12.1+
+- Use a maintained, patched runtime: Node 22.24.0+, 24.24.0+, or 26.15.0+
   on their respective supported lines. Prefer `.nvmrc`. These patch floors come
-  from the October 21, 2026 Node security advisory; review newer advisories rather
+  from the December 9, 2026 Node security advisory; review newer advisories rather
   than treating these values as permanently safe. Do not downgrade to make CI pass.
 - Development requires npm 11.19+ so release-age configuration is understood.
   CI bootstraps an exact reviewed npm version outside the checkout.
+- Author source, scripts, tests and demos only in TypeScript, using the latest
+  reviewed stable TypeScript 7 release pinned exactly. Include all authored code
+  in strict typechecking. JavaScript is limited to generated package output and
+  third-party tools; keep workflow inline code in TypeScript mode too.
 - Run `npm run security` before dependency installation, then
   `npm ci --ignore-scripts`. Commit package metadata and lockfile together.
 - Run `npm run check` for policy, lint, formatting, types, tests and tarball checks.
   Browser/metrics integration changes also require `npm run test:browser` after
   `npx --no-install playwright install chromium`.
 - Pack with `npm run pack`, then test **that file** using
-  `npm run test:package -- ./playwright-mixtape-reporter-1.0.4.tgz` (use the current
+  `npm run test:package -- ./playwright-mixtape-reporter-1.1.0.tgz` (use the current
   version). Bare `npm pack` does not build or inspect when scripts are disabled.
 - Preserve user changes. Do not hide failed checks, weaken assertions, or mark
   unexecuted CI platforms as verified. Explain material limitations and failures.
@@ -55,7 +59,7 @@ dependency behavior. User instructions define the authorized scope.
   this package deliberately ships none. Keep `sourceMap`, `inlineSourceMap`,
   `inlineSources` and `declarationMap` false. Do not ship debug URLs, embedded
   sources, environment files, agent state, private keys, test reports or traces.
-- The exact file inventory in `scripts/artifact-policy.mjs` is a reviewed release
+- The exact file inventory in `scripts/artifact-policy.ts` is a reviewed release
   boundary. Update it deliberately for a new public module. Never broaden it to
   make an unexpected artifact pass. Inspect actual compressed archive bytes,
   including inline maps, potential credentials, file types and size limits.
@@ -86,8 +90,15 @@ dependency behavior. User instructions define the authorized scope.
 
 ## Runtime security and correctness
 
-- Do not add telemetry, outbound reporter requests, credential discovery,
-  subprocesses, or automatic uploads. Metrics observe byte counts only.
+- Do not add telemetry, credential discovery, or automatic uploads. Subprocesses
+  are limited to the explicitly selected local AI CLI route in trusted-client
+  execution mode. Never run a CLI or access a VS Code descriptor by default or
+  from the CI route. Keep provider credentials with the official client.
+  Outbound requests are limited to explicitly configured AI/Slack/Teams modules,
+  disabled by default. Keep bounded payloads/timeouts, HTTPS without redirects,
+  independent connector failures, optional redaction and dry runs. Never send
+  captured output, attachments, traces or source files through these modules.
+  Metrics observe byte counts only.
 - Preserve incremental terminal filtering across UTF-8 and escape-sequence
   boundaries. Untrusted test labels, errors and paths must not execute terminal
   commands. Only optional SGR color sequences may survive forwarded log filtering.

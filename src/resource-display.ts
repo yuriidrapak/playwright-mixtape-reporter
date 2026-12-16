@@ -5,7 +5,6 @@ export interface ResourceDisplay extends ResourceLoad {
     history?: readonly number[];
 }
 
-/** Time-based display damping; collection and raw rate calculations stay unchanged. */
 export class ResourceAnimation {
     private value: ResourceLoad | undefined;
     private updatedAt = 0;

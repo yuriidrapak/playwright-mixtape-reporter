@@ -55,7 +55,7 @@ test(
                 expect(testInfo.retry, 'Browser fixture intentionally fails before retry').toBeGreaterThan(0);
             });`,
             );
-            const config = join(dir, 'playwright.config.cjs');
+            const config = join(dir, 'playwright.config.cts');
             await writeFile(
                 config,
                 `module.exports = {

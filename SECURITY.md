@@ -1,95 +1,78 @@
 # Security policy
 
-Security fixes target the latest released 1.x version. Use a maintained Node.js
-release and keep Playwright updated. Current patch floors are Node 22.23.4,
-24.22.1, and 26.12.1 on those release lines, following the
-[October 21, 2026 Node security releases](https://nodejs.org/en/blog/vulnerability/october-2026-security-releases).
-Review later advisories; these floors are not a permanent safety guarantee.
+Security fixes target the latest released 1.x version. Keep Playwright and
+your runtime patched. See the [runtime requirements](https://github.com/yuriidrapak/playwright-mixtape-reporter#quick-start),
+[Node.js security releases](https://nodejs.org/en/blog/vulnerability) and
+[Bun releases](https://github.com/oven-sh/bun/releases).
 
 ## Reporting a vulnerability
 
-Use [GitHub private vulnerability reporting](https://github.com/yuriidrapak/playwright-mixtape-reporter/security/advisories/new)
-when enabled. If the private form is unavailable, open an issue requesting a
-private reporting channel **without exploit details or sensitive data**. Do not
-attach credentials, customer data, or private test artifacts to public issues.
-Maintainers must enable private vulnerability reporting before the public launch.
+Use [GitHub private vulnerability reporting](https://github.com/yuriidrapak/playwright-mixtape-reporter/security/advisories/new).
+If it is unavailable, open an issue requesting a private contact channel without
+including exploit details, credentials, customer data or private test artifacts.
+Include affected versions, reproduction steps and impact. Responses are best
+effort; this project has no security SLA.
 
-Include affected versions, reproduction steps, impact, and a proposed fix if
-available. Response times are best effort; this project has no security SLA.
+## Reports and diagnostics
 
-## Data handling
+The reporter sends no telemetry or outbound requests by default. Optional metrics
+observe byte counts without retaining request URLs, headers or bodies.
 
-- No telemetry or outbound requests originate from the reporter. Metrics observe
-  local byte counters and completed browser request sizes without storing URLs,
-  headers, bodies, or credentials.
-- Failure/flaky logs include test errors, captured stdout/stderr, local paths,
-  and trace locations. These may contain secrets. No automatic redaction is
-  promised. `showLogs: false` hides terminal logs; `outputFile: false` disables
-  the reporter's diagnostic file.
-- `includeOutputInDiagnostics: false` omits captured stdout/stderr from the file.
-  `redactDiagnosticText` transforms complete sanitized log lines, including errors
-  and paths. Callback failures and lines over its 64 KiB buffer are omitted.
-  It does not redact terminal output, other reporters, or traces. The default
-  `maxDiagnosticBytes` cap is 10 MiB, with visible truncation; trace files are
-  outside this cap. These controls do not guarantee that artifacts are safe to share.
-- Generated issue logs and extracted traces use mode `0600` on POSIX. Metrics
-  use a private temporary directory. Windows relies on directory ACLs. Existing
-  attachments are referenced without changing their permissions.
-- Test output is filtered before forwarding: terminal commands and bidi controls
-  are removed; only allowlisted SGR colors/basic styles remain, with resets between
-  forwarded writes. Concealment and blinking are rejected. This is display hardening, not a
-  sandbox for untrusted tests. Playwright tests already execute as your OS user.
-- Output destinations are trusted configuration. Use separate locations for
-  concurrent runs. Logs are replaced atomically; artifacts referenced from
-  earlier runs are not automatically deleted. Apply your own retention policy.
-- Package contents are allowlisted. Runtime dependencies are limited to Node
-  built-ins and the consuming project's Playwright peer. Consumers have no
-  package install scripts.
+Failure/flaky logs can contain errors, captured output, paths and trace locations.
+`showLogs: false` only hides terminal output; `outputFile: false` disables the
+diagnostic file. `includeOutputInDiagnostics: false` omits captured streams, and
+`redactDiagnosticText` transforms diagnostic text. These settings do not redact
+other reporters or trace files. Review artifacts before sharing them.
 
-Review logs and traces before sharing or uploading CI artifacts. Protect release
-access with account 2FA, reviewed changes, and npm trusted publishing.
+Diagnostic files are replaced atomically and created with mode `0600` on POSIX.
+Windows relies on output-directory ACLs. Output directories are trusted
+configuration: use separate paths for concurrent runs and apply a retention policy.
+Existing attachments keep their original permissions.
 
-## Dependency and publication controls
+Terminal filtering removes command sequences and bidi controls; only optional,
+allowlisted SGR colors/styles survive forwarded logs. This protects display
+output, not the host: Playwright tests already execute with your account's
+privileges. Forced termination can prevent terminal and temporary-file cleanup.
 
-Development requires npm 11.19+. Repository `.npmrc` disables install scripts,
-pins the registry, saves exact versions and filters releases younger than seven
-days. The lockfile policy checks dependency identities, SHA-512 integrity and
-absence of install hooks. Verified urgent security updates may need a documented,
-narrow age exception; do not postpone a critical fix for a cooldown.
-The policy also queries only npm's four non-secret effective settings, rejecting
-unsafe inherited environment settings and duplicate-key overrides. It never dumps
-the full npm configuration or includes rejected values in errors.
-CI also passes the seven-day minimum directly to installation commands, because
-npm does not export release-age CLI flags to lifecycle scripts.
+## Optional AI and delivery
 
-`npm run pack` builds explicitly and inspects actual archive bytes against a
-reviewed file inventory. It rejects extra files, links, debug source material and
-common credential patterns. No source maps or agent files are shipped. Source
-maps are not intrinsically unsafe in open source; this is an artifact-minimization
-policy. `npm run test:package -- <tarball>` checks the exact artifact consumers get.
+AI, Slack and Teams are independent opt-ins. Their bounded run snapshots omit
+captured stdout/stderr, attachments, traces and source files. Titles, errors,
+context and model output may still contain sensitive data. Connectors send issue
+text only with `includeFailures: true`. `integrations.redactText` applies to
+outgoing text and analysis; it does not sanitize local diagnostics or other
+reporters. AI suggestions never change test outcomes.
 
-Publication requires a manual Actions request for a version already committed
-on `main`. The version dropdown is generated from `package.json` and checked for
-drift in CI; publication still independently validates the selected version.
-Before any tag creation or dispatch, the request queries public npm metadata
-without credentials and requires a version higher than every published stable
-version. Failed or malformed registry lookups stop the request. The build checks
-version ordering again before uploading a new version; identical published
-artifacts remain safe to retry without another upload.
-The request verifies or creates an immutable tag and dispatches the
-tag run. Its optional maintainer GitHub token is limited to tag creation in a job
-without dependency installation; it is not passed to tests, builds or npm. The
-workflow does not publish on PR merges or GitHub Release events.
+Service requests use HTTPS without redirects, bounded payloads and timeouts.
+Failures do not echo credentials or response bodies. Credentials are supplied
+explicitly; the reporter does not inspect provider credential stores or
+environment files. CI selects an API route only, with no fallback to local login.
 
-The release workflow separates dependency execution from the job with OIDC
-publishing rights. The final job verifies the tested tarball's digest and publishes
-with lifecycle scripts disabled. Configure the protected environment, branch
-rules, account 2FA and npm publishing restrictions described in the
-[release guide](https://github.com/yuriidrapak/playwright-mixtape-reporter/blob/main/docs/releasing.md).
-CODEOWNERS alone does not enforce review.
+Direct APIs and the VS Code companion request no tools. The companion requires
+an explicit command, a trusted workspace and model consent. Its private,
+workspace-bound descriptor contains ephemeral IPC authentication, not a provider
+token. POSIX ownership/modes are checked; Windows relies on account-directory
+ACLs. Same-account processes remain trusted.
 
-Install-script blocking cannot stop malicious code executed by an import, build,
-test, or linter. Provenance identifies the build origin, not code safety. An audit
-only covers known registry advisories; the credential scan is deliberately
-limited. Run untrusted code without access to publishing or personal credentials.
-See the dated [incident analysis and response guide](https://github.com/yuriidrapak/playwright-mixtape-reporter/blob/main/docs/supply-chain-security.md).
+Local CLI execution requires explicit `trusted-client` mode on macOS/Linux.
+It is not a sandbox: the installed client can retain managed tools, hooks,
+account/billing settings and its own data policies. Cleanup covers the owned
+POSIX process group; detached descendants can outlive it. Windows CLI execution
+is unavailable. Custom analysis callbacks are also trusted application code.
+See [AI connection setup](https://github.com/yuriidrapak/playwright-mixtape-reporter/blob/main/docs/ai-providers.md)
+and [data controls](docs/usage.md#ai-analysis-and-slack--teams).
+
+## Package and release safeguards
+
+The package has no runtime dependencies beyond its Playwright peer and no install
+scripts. Release checks inspect exact archive bytes against a reviewed inventory,
+reject debug/source-map material and common credential patterns, and smoke-test
+the same archive in a separate consumer. Publishing uses a separate job with
+OIDC and digest verification.
+
+Install-script blocking does not stop code executed by imports, compilers or
+tests. Release-age filtering is not a vulnerability fix, audits cover known
+advisories, and provenance identifies build origin rather than code safety.
+Run dependency checks without publishing or personal credentials. See
+[supply-chain safeguards](https://github.com/yuriidrapak/playwright-mixtape-reporter/blob/main/docs/supply-chain-security.md)
+and the [release guide](https://github.com/yuriidrapak/playwright-mixtape-reporter/blob/main/docs/releasing.md).

@@ -44,7 +44,7 @@ function testCase(
 
 function run(
     tests: TestCase[],
-    options: MixtapeReporterOptions = { colors: false },
+    options: MixtapeReporterOptions = {},
     status: FullResult['status'] = 'passed',
     extra?: (reporter: MixtapeReporter) => void,
 ): string {
@@ -61,6 +61,8 @@ function run(
         const reporter = new MixtapeReporter({
             theme: 'compact',
             outputFile: false,
+            colorMode: 'auto',
+            ...(options.colorMode === undefined ? { colors: false } : {}),
             ...options,
         });
         assert.equal(reporter.printsToStdio(), true);
@@ -284,14 +286,14 @@ test('auto-detects colors from environment and renders subsecond durations and a
         short.duration = 42;
         const output = run(
             [testCase('fast API test', [short], 'expected', 'passed', '')],
-            {},
+            { colorMode: 'auto' },
         );
         assert.match(output, / {2}✅ fast API test \(42ms\)/);
         assert.equal(output.includes('\u001b'), false);
         delete process.env.NO_COLOR;
-        assert.ok(run([], {}).includes('\u001b[32m'));
+        assert.ok(run([], { colorMode: 'auto' }).includes('\u001b[32m'));
         process.env.FORCE_COLOR = '0';
-        assert.equal(run([], {}).includes('\u001b'), false);
+        assert.equal(run([], { colorMode: 'auto' }).includes('\u001b'), false);
     } finally {
         if (originalNoColor === undefined) delete process.env.NO_COLOR;
         else process.env.NO_COLOR = originalNoColor;

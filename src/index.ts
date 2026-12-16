@@ -17,10 +17,23 @@ import {
 import { Terminal, singleLine, type Status } from './terminal.ts';
 import { duration, plainText } from './format.ts';
 import { writeIssueLog, type IssueLog } from './diagnostics.ts';
-import { renderSummary } from './summary.ts';
+import { renderSummary, type Summary } from './summary.ts';
 import { hangingIndent, indentLines } from './layout.ts';
+import { createRunReport } from './integrations/report.ts';
+import { runIntegrations } from './integrations/coordinator.ts';
 
 export type { MixtapeReporterOptions } from './options.ts';
+export type {
+    AiOptions,
+    ApiAiConnection,
+    LocalAiConnection,
+    LocalCliConnection,
+    RoutedAiOptions,
+    VsCodeConnection,
+    IntegrationsOptions,
+    RunReport,
+    WebhookOptions,
+} from './integrations/types.ts';
 
 /** Compact results and an optional animated cassette deck, using only Node built-ins. */
 export default class MixtapeReporter implements Reporter {
@@ -30,6 +43,9 @@ export default class MixtapeReporter implements Reporter {
     private rootDir = '';
     private globalErrors: TestError[] = [];
     private outputFile: string | undefined;
+    private shard: { current: number; total: number } | undefined;
+    private completion: Promise<void> | undefined;
+    private completed = false;
 
     constructor(options: MixtapeReporterOptions = {}) {
         this.options = resolveOptions(options);
@@ -45,6 +61,9 @@ export default class MixtapeReporter implements Reporter {
         this.rootDir = config.rootDir;
         this.globalErrors = [];
         this.outputFile = undefined;
+        this.shard = config.shard ? { ...config.shard } : undefined;
+        this.completion = undefined;
+        this.completed = false;
         if (this.options.outputFile !== false) {
             const directory = config.configFile
                 ? dirname(config.configFile)
@@ -110,7 +129,9 @@ export default class MixtapeReporter implements Reporter {
         );
     }
 
-    onEnd(result: FullResult): void {
+    onEnd(result: FullResult): void | Promise<void> {
+        if (this.completed) return this.completion;
+        this.completed = true;
         this.terminal.stop();
         const counts: Record<Status, number> = {
             passed: 0,
@@ -200,22 +221,58 @@ export default class MixtapeReporter implements Reporter {
                 );
             }
         }
+        const summary: Summary = {
+            counts,
+            total: this.tests.length,
+            runtime: duration(result.duration),
+            status: result.status,
+            globalErrors: this.globalErrors.length,
+            ...(log ? { log } : {}),
+            ...(logError ? { logError } : {}),
+        };
+        if (this.options.integrations) {
+            this.completion = this.finishIntegrations(result, counts, summary);
+            return this.completion;
+        }
+        this.printSummary(summary);
+    }
+
+    private printSummary(summary: Summary): void {
         this.terminal.write(
             renderSummary(
-                {
-                    counts,
-                    total: this.tests.length,
-                    runtime: duration(result.duration),
-                    status: result.status,
-                    globalErrors: this.globalErrors.length,
-                    ...(log ? { log } : {}),
-                    ...(logError ? { logError } : {}),
-                },
+                summary,
                 this.options,
                 this.terminal,
                 process.stdout.columns || 80,
             ),
         );
+    }
+
+    private async finishIntegrations(
+        result: FullResult,
+        counts: Summary['counts'],
+        summary: Summary,
+    ): Promise<void> {
+        const integrations = this.options.integrations!;
+        try {
+            const report = createRunReport(
+                this.options.title,
+                this.tests,
+                result,
+                counts,
+                this.globalErrors,
+                integrations,
+                this.shard,
+            );
+            summary.integrations = await runIntegrations(report, integrations);
+        } catch {
+            summary.integrations = {
+                notices: [
+                    'Integrations unavailable; no further delivery attempted.',
+                ],
+            };
+        }
+        this.printSummary(summary);
     }
 
     onExit(): Promise<void> {

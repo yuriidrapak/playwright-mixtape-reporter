@@ -24,7 +24,6 @@ const counterTones: Record<string, Tone> = {
     RETRIES: 'amber',
 };
 
-/** Dot-matrix reels rotate only while a test executes; colors stay semantic. */
 function cassette(runner: Runner, frame: number): string {
     const position = (frame + runner.slot * 2) % reels.length;
     const running = runner.phase === 'running';

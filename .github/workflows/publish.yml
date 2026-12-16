@@ -9,9 +9,9 @@ on:
         description: Ready-to-publish version from package.json
         required: true
         type: choice
-        default: '1.0.4'
+        default: '1.1.0'
         options:
-          - '1.0.4'
+          - '1.1.0'
       # END version from package.json
 
 permissions:
@@ -46,7 +46,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_GITHUB_TOKEN: ${{ secrets.RELEASE_GITHUB_TOKEN }}
-        run: node scripts/request-publication.mjs
+        run: node scripts/request-publication.ts
 
   validate:
     if: >-
@@ -80,7 +80,7 @@ jobs:
         working-directory: ${{ runner.temp }}
       - name: Verify public source, release version, policy and main ancestry
         run: |
-          node scripts/check-release.mjs
+          node scripts/check-release.ts
           npm run security
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - run: npm ci --ignore-scripts --min-release-age=7
@@ -93,7 +93,7 @@ jobs:
         run: npm run test:package -- "$PACKAGE_FILE"
       - name: Check whether this exact version is already published
         id: registry
-        run: node scripts/check-published.mjs
+        run: node scripts/check-published.ts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: npm-release
@@ -114,7 +114,7 @@ jobs:
       # No checkout, dependency installation, build, or package execution here.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24.22.1'
+          node-version: '24.24.0'
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -127,18 +127,21 @@ jobs:
           PACKAGE_FILE: ${{ needs.build.outputs.filename }}
           EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}
         run: |
-          node --input-type=module <<'JS'
+          node --input-type=module-typescript <<'TS'
           import assert from 'node:assert/strict';
           import { createHash } from 'node:crypto';
           import { readFile, readdir } from 'node:fs/promises';
-          assert.match(process.env.RELEASE_TAG, /^v\d+\.\d+\.\d+$/);
-          const expected = `playwright-mixtape-reporter-${process.env.RELEASE_TAG.slice(1)}.tgz`;
+          const tag: string | undefined = process.env.RELEASE_TAG;
+          assert.ok(tag);
+          assert.match(tag, /^v\d+\.\d+\.\d+$/);
+          const expected = `playwright-mixtape-reporter-${tag.slice(1)}.tgz`;
           assert.equal(process.env.PACKAGE_FILE, expected);
           assert.deepEqual(await readdir('release'), [expected]);
+          assert.ok(process.env.EXPECTED_SHA256);
           assert.match(process.env.EXPECTED_SHA256, /^[a-f0-9]{64}$/);
           const bytes = await readFile(`release/${expected}`);
           assert.equal(createHash('sha256').update(bytes).digest('hex'), process.env.EXPECTED_SHA256);
-          JS
+          TS
       - name: Publish verified bytes with OIDC and no lifecycle scripts
         env:
           PACKAGE_FILE: ${{ needs.build.outputs.filename }}
