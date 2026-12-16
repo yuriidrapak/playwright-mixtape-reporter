@@ -36,6 +36,52 @@ const report: RunReport = {
     context: {},
 };
 
+function validProcessId(value: number | undefined): value is number {
+    return (
+        typeof value === 'number' && Number.isSafeInteger(value) && value > 1
+    );
+}
+
+async function assertProcessStopped(processId: number): Promise<void> {
+    assert.ok(validProcessId(processId));
+    const deadline = performance.now() + 5000;
+    do {
+        try {
+            process.kill(processId, 0);
+        } catch (error) {
+            if (
+                error instanceof Error &&
+                'code' in error &&
+                error.code === 'ESRCH'
+            )
+                return;
+            throw error;
+        }
+        if (process.platform === 'linux') {
+            try {
+                const record = await readFile(
+                    `/proc/${processId}/stat`,
+                    'utf8',
+                );
+                const state = /^\d+ \([\s\S]*\) ([A-Za-z]) /.exec(record);
+                assert.ok(state, 'Synthetic process state must be valid');
+                // An exited orphan can remain a zombie until its parent reaps it.
+                if (state[1] === 'Z') return;
+            } catch (error) {
+                if (
+                    error instanceof Error &&
+                    'code' in error &&
+                    error.code === 'ENOENT'
+                )
+                    return;
+                throw error;
+            }
+        }
+        await delay(10);
+    } while (performance.now() < deadline);
+    assert.fail('Owned synthetic process must stop after cleanup');
+}
+
 test('strict local CLI mode fails unavailable without launching a provider', async () => {
     for (const provider of ['codex', 'claude', 'copilot'] as const) {
         await assert.rejects(
@@ -252,7 +298,7 @@ test(
                 cancellation.abort();
             }
             await assert.rejects(pending, /Local AI cancelled/);
-            assert.throws(() => process.kill(processId, 0), { code: 'ESRCH' });
+            await assertProcessStopped(processId);
             await assert.rejects(
                 runClient({
                     executable: '/missing-synthetic-client',
@@ -335,6 +381,7 @@ process.exit(0);
             });
             processId = Number(await readFile(pid, 'utf8'));
             assert.equal(result, 'synthetic completion');
+            assert.ok(validProcessId(processId));
             assert.doesNotThrow(() => process.kill(processId!, 0));
         } finally {
             if (!processId) {
@@ -344,7 +391,7 @@ process.exit(0);
                     /* No child was created. */
                 }
             }
-            if (processId) {
+            if (validProcessId(processId)) {
                 try {
                     process.kill(-processId, 'SIGKILL');
                 } catch {
@@ -411,8 +458,9 @@ test(
     { skip: process.platform === 'win32' },
     async () => {
         const directory = await mkdtemp(join(tmpdir(), 'mixtape-client-tree-'));
+        const pid = join(directory, 'child.pid');
+        let processId: number | undefined;
         try {
-            const pid = join(directory, 'child.pid');
             const fixture = join(directory, 'client.ts');
             await writeFile(
                 fixture,
@@ -432,9 +480,23 @@ process.exit(0);
                 signal: AbortSignal.timeout(3000),
             });
             assert.equal(result, 'synthetic completion');
-            const processId = Number(await readFile(pid, 'utf8'));
-            assert.throws(() => process.kill(processId, 0), { code: 'ESRCH' });
+            processId = Number(await readFile(pid, 'utf8'));
+            await assertProcessStopped(processId);
         } finally {
+            if (!processId) {
+                try {
+                    processId = Number(await readFile(pid, 'utf8'));
+                } catch {
+                    /* No child was created. */
+                }
+            }
+            if (validProcessId(processId)) {
+                try {
+                    process.kill(processId, 'SIGKILL');
+                } catch {
+                    /* Child already exited. */
+                }
+            }
             await rm(directory, { recursive: true, force: true });
         }
     },
@@ -477,30 +539,7 @@ process.exit(0);
             });
             assert.equal(result.status, 0, result.stderr);
             clientPid = Number(await readFile(pid, 'utf8'));
-            const reapDeadline = Date.now() + 5000;
-            let stopped = false;
-            while (!stopped && Date.now() < reapDeadline) {
-                try {
-                    process.kill(clientPid, 0);
-                    if (process.platform === 'linux') {
-                        const state = await readFile(
-                            `/proc/${clientPid}/stat`,
-                            'utf8',
-                        );
-                        stopped = /^Z\b/.test(
-                            state.slice(state.lastIndexOf(')') + 2),
-                        );
-                    }
-                } catch {
-                    stopped = true;
-                }
-                if (!stopped) await delay(10);
-            }
-            assert.equal(
-                stopped,
-                true,
-                'Owned local client must stop when reporter exits',
-            );
+            await assertProcessStopped(clientPid);
         } finally {
             if (!clientPid) {
                 try {
@@ -509,7 +548,7 @@ process.exit(0);
                     /* No client started. */
                 }
             }
-            if (clientPid) {
+            if (validProcessId(clientPid)) {
                 try {
                     process.kill(-clientPid, 'SIGKILL');
                 } catch {
