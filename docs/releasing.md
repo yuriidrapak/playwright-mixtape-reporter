@@ -92,9 +92,10 @@ when troubleshooting authorization failures.
    Every supported Node/platform job, Bun and Chromium must pass before the build
    produces, inspects and smoke-tests the release tarball.
 4. The final job receives only the tested tarball. It verifies name/version and
-   SHA-256, then publishes the explicit `./release/<filename>` path using
-   `--ignore-scripts` and OIDC/provenance. It has no checkout, dependency install,
-   build, package execution or shared dependency cache.
+   SHA-256, rechecks npm version ordering and archive integrity, then publishes
+   the explicit `./release/<filename>` path using `--ignore-scripts` and
+   OIDC/provenance if the version is absent. It has no checkout, dependency
+   install, build, package execution or shared dependency cache.
 5. After publication, the final job verifies the npm archive integrity against
    the tested artifact and confirms the tag's commit. It creates a GitHub Release
    with generated notes, the npm version link and tarball checksum. The release is
