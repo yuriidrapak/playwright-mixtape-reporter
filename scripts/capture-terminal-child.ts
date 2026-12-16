@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { writeSync } from 'node:fs';
 import { constants } from 'node:os';
 
 const [columns, rows, timeout, marker, executable, ...args] =
@@ -22,18 +23,7 @@ const configured = spawnSync('stty', ['-echo', 'rows', rows, 'cols', columns], {
 if (configured.error || configured.status !== 0)
     throw new Error('Unable to configure capture terminal');
 
-await new Promise<void>((resolve, reject) =>
-    process.stdout.write(`\0${marker}\0`, (error) =>
-        error ? reject(error) : resolve(),
-    ),
-);
-
 await new Promise<void>((resolve) => {
-    const child = spawn(executable, args, {
-        detached: true,
-        shell: false,
-        stdio: 'inherit',
-    });
     let finished = false;
     let stopped: number | undefined;
     let escalation: ReturnType<typeof setTimeout> | undefined;
@@ -70,7 +60,14 @@ await new Promise<void>((resolve) => {
     const signals = ['SIGHUP', 'SIGINT', 'SIGTERM'] as const;
     const interrupt = (signal: NodeJS.Signals) =>
         stop(128 + (constants.signals[signal] ?? 1));
-    for (const signal of signals) process.once(signal, interrupt);
+    for (const signal of signals) process.on(signal, interrupt);
+    // Announce the owner before the command can write any terminal output.
+    writeSync(1, `\0${marker}:${process.pid}\0`);
+    const child = spawn(executable, args, {
+        detached: true,
+        shell: false,
+        stdio: 'inherit',
+    });
     process.once('exit', ownerExit);
     const deadline = setTimeout(() => stop(124), Number(timeout));
     child.once('error', () => finish(1));

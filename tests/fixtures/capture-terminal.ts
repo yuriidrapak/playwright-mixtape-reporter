@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { open, readFile, rename, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +14,9 @@ function argument(index: number): string {
 }
 
 function remainAlive(): void {
-    process.on('SIGTERM', () => {});
+    process.on('SIGTERM', () => {
+        writeFileSync(argument(0) + '.signal', 'SIGTERM', { mode: 0o600 });
+    });
     setInterval(() => {}, 1000);
     setTimeout(() => process.exit(0), 30_000);
 }

@@ -248,6 +248,12 @@ for (const cause of ['cancelled', 'timed out'] as const) {
                 assert.equal(result.error.message, `Terminal capture ${cause}`);
                 await assertStopped(parentPid);
                 await assertStopped(childPid);
+                for (const path of [parent, child])
+                    assert.equal(
+                        await readFile(path + '.signal', 'utf8'),
+                        'SIGTERM',
+                        'The owner must signal the entire command group before escalation',
+                    );
             } finally {
                 controller.abort();
                 await pending;

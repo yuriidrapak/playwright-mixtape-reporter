@@ -84,9 +84,9 @@ export async function captureTerminal(
         });
         const started = performance.now();
         const chunks: CapturedChunk[] = [];
-        const readyMarker = `\0${marker}\0`;
+        const readyMarker = new RegExp(`\0${marker}:(\\d{1,10})\0`);
         let preamble = '';
-        let ready = false;
+        let ownerPid: number | undefined;
         let bytes = 0;
         let finished = false;
         let failure: Error | undefined;
@@ -100,7 +100,19 @@ export async function captureTerminal(
                 /* The recorder already exited. */
             }
         };
-        const ownerExit = () => kill('SIGKILL');
+        // The PTY recorder can exit before forwarding a signal to the detached command's owner.
+        const stopOwner = (): void => {
+            if (!ownerPid) return;
+            try {
+                process.kill(ownerPid, 'SIGTERM');
+            } catch {
+                /* The owner already exited. */
+            }
+        };
+        const ownerExit = () => {
+            stopOwner();
+            kill('SIGKILL');
+        };
         const finish = (code: number | null): void => {
             if (finished) return;
             finished = true;
@@ -118,15 +130,16 @@ export async function captureTerminal(
                 reject(new Error('Terminal capture timed out'));
             else if (code !== 0)
                 reject(new Error(`Terminal capture failed (${code})`));
-            else if (!ready)
+            else if (!ownerPid)
                 reject(new Error('Terminal capture did not initialize'));
             else resolve(chunks);
         };
         const fail = (message: string): void => {
             if (finished || failure) return;
             failure = new Error(message);
-            kill('SIGTERM');
-            escalation = setTimeout(() => kill('SIGKILL'), 250);
+            if (ownerPid) stopOwner();
+            else kill('SIGTERM');
+            escalation = setTimeout(() => kill('SIGKILL'), 800);
             settlement = setTimeout(() => finish(null), 1000);
         };
         const abort = () => fail('Terminal capture cancelled');
@@ -138,22 +151,29 @@ export async function captureTerminal(
         );
         child.stdout.setEncoding('utf8');
         child.stdout.on('data', (text: string) => {
-            if (failure || finished) return;
+            if (finished || (failure && ownerPid)) return;
             bytes += Buffer.byteLength(text);
             if (bytes > 4 * 1024 * 1024 || chunks.length >= 16_384) {
                 fail('Terminal capture exceeds output budget');
                 return;
             }
-            if (!ready) {
+            if (!ownerPid) {
                 preamble += text;
-                const boundary = preamble.indexOf(readyMarker);
-                if (boundary < 0) {
-                    if (preamble.length > 8192)
-                        fail('Terminal capture did not initialize');
+                const match = readyMarker.exec(preamble);
+                if ((match?.index ?? preamble.length) > 8192) {
+                    preamble = '';
+                    fail('Terminal capture did not initialize');
                     return;
                 }
-                ready = true;
-                text = preamble.slice(boundary + readyMarker.length);
+                if (!match) return;
+                const pid = Number(match[1]);
+                if (pid <= 1 || pid > 0x7fffffff) {
+                    fail('Terminal capture did not initialize');
+                    return;
+                }
+                ownerPid = pid;
+                if (failure) return stopOwner();
+                text = preamble.slice(match.index + match[0].length);
                 preamble = '';
             }
             if (text) chunks.push({ at: performance.now() - started, text });
