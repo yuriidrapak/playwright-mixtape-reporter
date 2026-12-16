@@ -95,17 +95,18 @@ the repository. Follow [releasing](releasing.md) for exact-artifact publication.
 
 ## Demo media
 
-Regenerate README screenshots and the animation on macOS/Linux with Python 3,
-the reviewed development dependencies and Chromium:
+Regenerate README screenshots and the animation on macOS/Linux with the system
+`script` and `stty` utilities, reviewed development dependencies and Chromium:
 
 ```sh
 npx --no-install playwright install chromium
 npm run screenshots
 ```
 
-`scripts/capture-demo.ts` records real PTY output from the synthetic demo and
-replays it with Playwright's bundled terminal renderer and video encoder. It
-captures the live deck, final AI example, B&W summary and `docs/assets/demo.webm`.
+`scripts/capture-demo.ts` records real PTY output through checked TypeScript
+capture helpers and replays it with Playwright's bundled terminal renderer and
+video encoder. It captures the live deck, final AI example, B&W summary and
+`docs/assets/demo.webm`.
 No AI or messaging service is called. Review the helper when updating Playwright,
 since bundled renderer asset names can change.
 

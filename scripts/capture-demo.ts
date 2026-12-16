@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { readFile, readdir, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -6,11 +5,8 @@ import { createRequire } from 'node:module';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
+import { captureTerminal } from './capture-terminal.ts';
 
-interface CapturedChunk {
-    at: number;
-    text: string;
-}
 interface TerminalView {
     rows: number;
     open(element: HTMLElement): void;
@@ -49,56 +45,12 @@ if (!moduleFile || !styleFile)
 
 const columns = 120;
 const rows = 38;
-const capture = (args: readonly string[]): Promise<CapturedChunk[]> =>
-    new Promise((resolveCapture, reject) => {
-        const helper = `import errno, fcntl, os, pty, struct, subprocess, sys, termios
-master, slave = pty.openpty()
-fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', ${rows}, ${columns}, 0, 0))
-environment = {key: os.environ[key] for key in ('PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'SYSTEMROOT') if key in os.environ}
-environment.update({'CI': '', 'TERM': 'xterm-256color', 'FORCE_COLOR': '1', 'PLAYWRIGHT_MIXTAPE_INTERACTIVE': 'false'})
-child = subprocess.Popen(sys.argv[1:], stdin=slave, stdout=slave, stderr=slave, env=environment)
-os.close(slave)
-try:
-    while True:
-        try:
-            data = os.read(master, 65536)
-        except OSError as error:
-            if error.errno == errno.EIO: break
-            raise
-        if not data: break
-        os.write(sys.stdout.fileno(), data)
-finally:
-    os.close(master)
-    if child.poll() is None: child.terminate()
-    child.wait(timeout=5)
-sys.exit(child.returncode)
-`;
-        const child = spawn(
-            'python3',
-            ['-c', helper, process.execPath, 'src/demo.ts', ...args],
-            {
-                cwd: root,
-                stdio: ['ignore', 'pipe', 'pipe'],
-                timeout: 30_000,
-            },
-        );
-        const started = performance.now();
-        const chunks: CapturedChunk[] = [];
-        let errors = '';
-        child.stdout.setEncoding('utf8');
-        child.stderr.setEncoding('utf8');
-        child.stdout.on('data', (text) =>
-            chunks.push({ at: performance.now() - started, text }),
-        );
-        child.stderr.on('data', (text) => {
-            errors += text;
-        });
-        child.once('error', reject);
-        child.once('close', (code) => {
-            if (code !== 0)
-                reject(new Error(`Demo capture failed (${code}): ${errors}`));
-            else resolveCapture(chunks);
-        });
+const capture = (args: readonly string[]) =>
+    captureTerminal({
+        command: [process.execPath, 'src/demo.ts', ...args],
+        cwd: root,
+        columns,
+        rows,
     });
 
 const server = createServer(async (request, response) => {
