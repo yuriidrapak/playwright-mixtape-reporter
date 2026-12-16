@@ -243,6 +243,30 @@ test('dependency policy rejects off-registry packages, missing integrity and ins
     );
 });
 
+test('dependency policy rejects merged lockfiles with missing or mismatched development entries', () => {
+    const metadata = JSON.parse(
+        readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+    ) as PackageMetadata;
+    const original = JSON.parse(
+        readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8'),
+    ) as PackageLock;
+    for (const name of Object.keys(metadata.devDependencies)) {
+        const key = `node_modules/${name}`;
+        const mismatched = structuredClone(original);
+        Object.assign(mismatched.packages[key]!, {
+            version: '0.0.0',
+            resolved: `https://registry.npmjs.org/${name}/-/${name.split('/').at(-1)}-0.0.0.tgz`,
+        });
+        const missing = structuredClone(original);
+        delete missing.packages[key];
+        for (const candidate of [mismatched, missing])
+            assert.throws(
+                () => validateDependencies(metadata, candidate),
+                /Locked development dependency does not match package.json/,
+            );
+    }
+});
+
 test('runtime policy rejects superseded security baselines and npm without age filtering', () => {
     for (const node of ['22.24.0', '24.24.0', '26.15.0', '26.16.0'])
         validateRuntime(node, '11.19.0');

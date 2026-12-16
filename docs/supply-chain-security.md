@@ -20,6 +20,9 @@ the lockfile and effective non-secret npm settings, including inherited override
 CI also supplies `--min-release-age=7` explicitly. These are repository controls,
 not configuration imposed on package consumers.
 
+The policy check compares each resolved development dependency version with its
+manifest pin, catching inconsistent merge results before installation.
+
 The age filter reduces exposure to newly published malware; it does not repair
 vulnerabilities. For a verified urgent patch, document a narrow exception with
 the advisory, package/version, reason and removal date. Do not delay a critical

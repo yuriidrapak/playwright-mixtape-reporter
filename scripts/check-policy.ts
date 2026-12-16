@@ -39,6 +39,12 @@ export function validateDependencies(
         /^7\.\d+\.\d+$/,
         'Use a pinned stable TypeScript 7 compiler',
     );
+    for (const [name, version] of Object.entries(metadata.devDependencies))
+        assert.equal(
+            lock.packages[`node_modules/${name}`]?.version,
+            version,
+            `Locked development dependency does not match package.json: ${name}`,
+        );
     const forbidden = new Set([
         'plain-crypto-js',
         'codexui-android',
