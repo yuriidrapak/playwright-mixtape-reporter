@@ -1,13 +1,19 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { inspectArtifact } from './artifact-policy.ts';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import type { NpmPackResult, PackageLock, PackageMetadata } from './types.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
+const { positionals, values } = parseArgs({
+    options: { bun: { type: 'boolean' } },
+    allowPositionals: true,
+});
+assert.ok(positionals.length <= 1, 'Expected at most one tarball path');
 const metadata = JSON.parse(
     await readFile(join(root, 'package.json'), 'utf8'),
 ) as PackageMetadata;
@@ -15,17 +21,27 @@ const directory = await mkdtemp(join(tmpdir(), 'mixtape-package-'));
 // Use npm's JS entry point so Windows does not need a command shell.
 const npm = process.env.npm_execpath;
 assert.ok(npm, 'Run with npm run test:package');
-const run = (args: string[], cwd = directory): string =>
-    execFileSync(process.execPath, args, {
+const run = (
+    args: string[],
+    cwd = directory,
+    runtime: 'node' | 'bun' = 'node',
+): string =>
+    execFileSync(runtime === 'bun' ? 'bun' : process.execPath, args, {
         cwd,
         encoding: 'utf8',
-        env: { ...process.env, CI: '1', NO_COLOR: '1', FORCE_COLOR: '0' },
+        env: {
+            ...process.env,
+            CI: '1',
+            NO_COLOR: '1',
+            FORCE_COLOR: '0',
+            MIXTAPE_TEST_RUNTIME: runtime,
+        },
         timeout: 120_000,
         maxBuffer: 4 * 1024 * 1024,
     });
 
 try {
-    let tarball = process.argv[2] ? resolve(process.argv[2]) : undefined;
+    let tarball = positionals[0] ? resolve(positionals[0]) : undefined;
     if (!tarball) {
         const packedResults = JSON.parse(
             run(
@@ -106,22 +122,36 @@ try {
             );
     }
     const nodeModules = join(directory, 'node_modules');
-    const demoOutput = run([
-        join(nodeModules, metadata.name, 'dist/demo.js'),
-        '--workers=2',
-        '--scenario=failed',
-        '--ai',
-        '--color-mode=bw',
-        '--speed=8',
-    ]);
-    for (const count of ['passed: 3', 'failed: 1', 'flaky: 1', 'skipped: 1'])
-        assert.ok(
-            demoOutput.includes(count),
-            `Packaged demo is missing ${count}`,
+    const runtimes: ('node' | 'bun')[] = values.bun
+        ? ['node', 'bun']
+        : ['node'];
+    for (const runtime of runtimes) {
+        const demoOutput = run(
+            [
+                join(nodeModules, metadata.name, 'dist/demo.js'),
+                '--workers=2',
+                '--scenario=failed',
+                '--ai',
+                '--color-mode=bw',
+                '--speed=8',
+            ],
+            directory,
+            runtime,
         );
-    assert.match(demoOutput, /AI ANALYSIS/);
-    assert.match(demoOutput, /DEMO analysis: the failed transfer quote/);
-    assert.equal(demoOutput.includes('\u001b'), false);
+        for (const count of [
+            'passed: 3',
+            'failed: 1',
+            'flaky: 1',
+            'skipped: 1',
+        ])
+            assert.ok(
+                demoOutput.includes(count),
+                `Packaged demo is missing ${count} on ${runtime}`,
+            );
+        assert.match(demoOutput, /AI ANALYSIS/);
+        assert.match(demoOutput, /DEMO analysis: the failed transfer quote/);
+        assert.equal(demoOutput.includes('\u001b'), false);
+    }
     assert.equal(
         run([
             '--input-type=module-typescript',
@@ -166,9 +196,9 @@ test('types', async ({ mixtapeMetrics }) => { const metrics: WorkerMetrics | und
         'node',
         'types.mts',
     ]);
-    await writeFile(
+    await copyFile(
+        join(root, 'tests/fixtures/consumer.spec.ts'),
         join(directory, 'smoke.spec.ts'),
-        "import { test, expect } from 'playwright-mixtape-reporter/metrics';\ntest('packaged reporter works', () => expect(2 + 2).toBe(4));\n",
     );
     for (const [extension, contents] of [
         [
@@ -182,19 +212,24 @@ test('types', async ({ mixtapeMetrics }) => { const metrics: WorkerMetrics | und
     ] as const) {
         const config = `playwright.config.${extension}`;
         await writeFile(join(directory, config), contents);
-        const output = run([
-            join(nodeModules, '@playwright/test/cli.js'),
-            'test',
-            '--config',
-            config,
-            '--workers=1',
-        ]);
-        assert.match(output, /passed: 1/);
-        assert.match(output, /dry run; not sent/);
-        assert.equal(output.includes('\u001b'), false);
+        for (const runtime of runtimes) {
+            const cli =
+                runtime === 'bun'
+                    ? ['x', '--bun', '--no-install', 'playwright']
+                    : [join(nodeModules, '@playwright/test/cli.js')];
+            const output = run(
+                [...cli, 'test', '--config', config, '--workers=1'],
+                directory,
+                runtime,
+            );
+            assert.ok(output.includes(`packaged reporter on ${runtime}`));
+            assert.match(output, /passed: 1/);
+            assert.match(output, /dry run; not sent/);
+            assert.equal(output.includes('\u001b'), false);
+        }
     }
     console.log(
-        `Package verified: ${basename(tarball)} (${artifact.size} bytes compressed; ${artifact.files.size} files). Compiled demo, ESM, CommonJS config, declarations, metrics export, and real Playwright execution passed.`,
+        `Package verified: ${basename(tarball)} (${artifact.size} bytes compressed; ${artifact.files.size} files). Compiled demo, ESM, CommonJS config, declarations, metrics export, and real Playwright execution passed on ${runtimes.join(' and ')}.`,
     );
 } finally {
     await rm(directory, { recursive: true, force: true });

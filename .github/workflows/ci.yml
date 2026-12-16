@@ -47,9 +47,15 @@ jobs:
       - run: npm audit --audit-level=high
 
   browser:
-    name: Chromium smoke
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 'Chromium smoke', runtime: node }
+          - { name: 'Bun 1.4.5 / ubuntu-latest', runtime: bun }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,5 +70,20 @@ jobs:
         working-directory: ${{ runner.temp }}
       - run: npm run security
       - run: npm ci --ignore-scripts --min-release-age=7
+      - name: Verify and install Bun 1.4.5
+        if: matrix.runtime == 'bun'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --proto '=https' --proto-redir '=https' --retry 3 --output bun.zip https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-linux-x64.zip
+          echo '94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb  bun.zip' | sha256sum --check
+          unzip -q bun.zip bun-linux-x64/bun
+          echo "$RUNNER_TEMP/bun-linux-x64" >> "$GITHUB_PATH"
       - run: npx --no-install playwright install --with-deps chromium
       - run: npm run test:browser
+        if: matrix.runtime == 'node'
+      - name: Test Bun, Chromium and the installed package on both runtimes
+        if: matrix.runtime == 'bun'
+        run: |
+          npm run test:bun
+          npm run test:browser:bun
+          npm run test:package -- --bun

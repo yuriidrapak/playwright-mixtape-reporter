@@ -2,6 +2,8 @@
 
 ## 1.1.0 — 2026-12-15
 
+- Support Bun 1.4.5+ alongside Node.js with the same reporter, demo and
+  Playwright configuration. Test both runtimes against the installed package.
 - Add opt-in OpenAI, Anthropic and custom AI analysis, with independent Slack
   and Teams delivery, redaction, dry runs and per-destination analysis controls.
 - Add local/CI routing, a separately packaged VS Code model companion and trusted

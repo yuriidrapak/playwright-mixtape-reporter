@@ -108,6 +108,18 @@ test('effective npm policy rejects environment overrides and duplicate config wi
         writeFileSync(env.NPM_CONFIG_GLOBALCONFIG, '');
         writeFileSync(join(directory, 'package.json'), '{"private":true}');
         writeFileSync(join(directory, '.npmrc'), config);
+        // Direct Bun runs have no npm launcher, or point npm_execpath at Bun.
+        if (process.versions.bun && !env.npm_execpath?.endsWith('npm-cli.js')) {
+            const root = spawnSync('npm', ['root', '--global'], {
+                cwd: directory,
+                env,
+                shell: process.platform === 'win32',
+                encoding: 'utf8',
+                timeout: 15_000,
+            });
+            assert.equal(root.status, 0, 'Development requires npm 11.19+');
+            env.npm_execpath = join(root.stdout.trim(), 'npm/bin/npm-cli.js');
+        }
         validateNpmConfig(directory, env);
         for (const [key, value] of [
             ['ignore-scripts', 'false'],

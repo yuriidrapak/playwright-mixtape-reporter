@@ -7,12 +7,17 @@ or build host is trustworthy. Runtime data handling is covered in
 
 ## Dependencies and tools
 
-The shipped reporter uses Node built-ins and the consuming project's Playwright
-peer. Development dependencies are pinned exactly in `package.json` and
+The shipped reporter uses Node-compatible built-ins and the consuming project's
+Playwright peer. Development dependencies are pinned exactly in `package.json` and
 `package-lock.json`. Use the runtime in `.nvmrc` and npm 11.19 or newer.
 
 Runtime minimums follow the [December 2026 Node security release](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases).
 Review newer advisories before changing those requirements.
+CI downloads the official [Bun 1.4.5 Linux binary](https://github.com/oven-sh/bun/releases/tag/bun-v1.4.5)
+outside the checkout and verifies the pinned archive SHA-256 before extraction.
+Review the [release notes](https://bun.com/blog/bun-v1.4.5) and the publisher's
+asset digest together when updating Bun. The npm lockfile and publication
+toolchain remain shared across runtime checks.
 
 Repository `.npmrc` blocks install scripts, pins the public registry, saves exact
 versions and filters releases younger than seven days. `npm run security` checks

@@ -77,12 +77,15 @@ test('the credential-isolated publication job runs its TypeScript verifier again
         await mkdir(join(directory, 'release'));
         await writeFile(join(directory, 'release', filename), bytes);
         const env = {
+            PATH: process.env.PATH,
             RELEASE_TAG: 'v1.0.4',
             PACKAGE_FILE: filename,
             EXPECTED_SHA256: createHash('sha256').update(bytes).digest('hex'),
         };
+        // Exercise the exact Node stdin mode used by the publishing job, even under Bun.
+        const node = process.versions.bun ? 'node' : process.execPath;
         const verify = (change: NodeJS.ProcessEnv = {}) =>
-            spawnSync(process.execPath, ['--input-type=module-typescript'], {
+            spawnSync(node, ['--input-type=module-typescript'], {
                 cwd: directory,
                 input: source,
                 encoding: 'utf8',

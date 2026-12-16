@@ -11,7 +11,7 @@ requests are welcome. Contributions use the project's [MIT license](LICENSE).
    described in [development](docs/development.md).
 5. Open a pull request explaining the problem, resulting behavior, and validation.
 
-For bugs, include reporter, Node, Playwright, OS and terminal versions plus a
+For bugs, include reporter, Node or Bun, Playwright, OS and terminal versions plus a
 minimal reproduction. For visual issues, include terminal size and color-related
 environment settings. Remove private URLs, tokens, and customer data.
 

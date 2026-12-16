@@ -1,8 +1,9 @@
 # Security policy
 
-Security fixes target the latest released 1.x version. Use a maintained, patched
-Node.js release and keep Playwright updated. See the [runtime requirements](https://github.com/yuriidrapak/playwright-mixtape-reporter#quick-start)
-and [Node.js security releases](https://nodejs.org/en/blog/vulnerability).
+Security fixes target the latest released 1.x version. Keep Playwright and
+your runtime patched. See the [runtime requirements](https://github.com/yuriidrapak/playwright-mixtape-reporter#quick-start),
+[Node.js security releases](https://nodejs.org/en/blog/vulnerability) and
+[Bun releases](https://github.com/oven-sh/bun/releases).
 
 ## Reporting a vulnerability
 

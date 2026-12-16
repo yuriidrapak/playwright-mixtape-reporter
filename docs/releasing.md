@@ -18,15 +18,19 @@ nvm use
 npm run security
 npm ci --ignore-scripts
 npm run check
+npm run test:bun
 npx --no-install playwright install chromium
 npm run test:browser
+npm run test:browser:bun
 npm audit --audit-level=high
 node scripts/check-npm-version.ts
 npm run pack
-npm run test:package -- ./playwright-mixtape-reporter-1.1.0.tgz
+npm run test:package -- ./playwright-mixtape-reporter-1.1.0.tgz --bun
 ```
 
-Use the candidate's actual version in the filename. `npm run pack` builds and
+Use [Bun 1.4.5+](development.md#bun) alongside Node and the candidate's actual
+version in the filename. The `--bun` flag adds a second runtime to the Node
+consumer checks on the same installation. `npm run pack` builds and
 inspects the archive, then prints its SHA-256. Test that exact file; do not modify,
 rebuild or repack it afterward. Bare `npm pack` does not build or verify because
 install/lifecycle scripts are disabled.
@@ -84,7 +88,7 @@ when troubleshooting authorization failures.
    creates or verifies `vX.Y.Z`, and dispatches the publication run on that tag.
    A successful request means publication was queued; follow the tag run.
 3. The tag run invokes the full reusable CI workflow for that exact commit.
-   Every supported Node/platform job and Chromium must pass before the build
+   Every supported Node/platform job, Bun and Chromium must pass before the build
    produces, inspects and smoke-tests the release tarball.
 4. The final job receives only the tested tarball. It verifies name/version and
    SHA-256, then publishes the explicit `./release/<filename>` path using

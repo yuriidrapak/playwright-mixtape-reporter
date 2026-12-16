@@ -26,6 +26,24 @@ keep syntax erasable. `npm run typecheck` covers `src/`, `scripts/`, `tests/` an
 `vscode/`. Source policy rejects authored JavaScript. Generated `dist/` contains
 native ESM and declarations, with no maps or runtime loader required by consumers.
 
+### Bun
+
+Install [Bun 1.4.5](https://github.com/oven-sh/bun/releases/tag/bun-v1.4.5)
+or newer alongside the development toolchain. Keep the npm lockfile and use
+the install steps above. Run the same regression suite and Playwright smoke
+test with Bun after installing Chromium.
+
+```sh
+npm run test:bun
+npm run test:browser:bun
+bun run demo:bun --workers=10
+```
+
+Both suites launch Playwright with their own runtime. The publication verifier
+still runs with Node, as it does in the publishing job. After a build, `bun test`
+also runs the regressions. Playwright specs under `tests/fixtures/` are loaded
+by the integration tests.
+
 ## Source layout
 
 | Path                                                            | Responsibility                                                                    |
@@ -85,8 +103,10 @@ the release artifact.
 packaging dependency. Extension output stays outside the npm archive;
 `@types/vscode` is development-only. See the [companion guide](../vscode/README.md).
 
-CI covers supported Node lines, macOS/Windows checks and a Linux Chromium smoke
-job. A local pass does not verify another platform or a live provider account.
+CI covers supported Node lines, macOS/Windows checks and Linux Chromium runs
+with Node and Bun. The Bun job also runs the regression suite and tests both
+runtimes against one installed archive. To repeat that check locally, append
+`--bun` after the tarball path in the `test:package` command above.
 
 After a version bump, run `npm run release:sync` and commit the generated publish
 choice with both package files. `release:check` detects drift.

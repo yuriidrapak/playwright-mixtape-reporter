@@ -12,6 +12,6 @@ body:
     id: environment
     attributes:
       label: Environment
-      description: Reporter, Playwright and Node versions; OS; terminal; CI or local; relevant reporter options.
+      description: Include reporter, Playwright and Node.js or Bun versions, OS, terminal, CI or local context and relevant reporter options.
     validations:
       required: true

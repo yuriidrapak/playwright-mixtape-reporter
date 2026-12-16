@@ -28,13 +28,21 @@ Live workers. Clear results. Optional AI analysis. Zero runtime dependencies.
 - **Share results:** optional AI summaries and independent Slack/Teams delivery, with or without analysis.
 - **Measure activity:** optional system CPU and worker traffic meters without capturing request bodies.
 
-Works with API and browser tests alongside Playwright's HTML, JSON and blob reporters.
+Run API and browser tests on **Node.js or Bun** alongside Playwright's HTML, JSON and blob reporters.
 
 ## Quick start
 
-```sh
-npm install --save-dev playwright-mixtape-reporter @playwright/test
-```
+Choose a runtime and install the reporter with Playwright Test.
+
+| Runtime | Install                                                       | Run                                       |
+| ------- | ------------------------------------------------------------- | ----------------------------------------- |
+| Node.js | `npm install -D playwright-mixtape-reporter @playwright/test` | `npx playwright test`                     |
+| Bun     | `bun add -d playwright-mixtape-reporter @playwright/test`     | `bunx --bun --no-install playwright test` |
+
+Use a patched **Node 22.24.0+, 24.24.0+, or 26.15.0+** on those release lines
+or **Bun 1.4.5+**. Both use **Playwright Test 1.64.1–1.x** and the same
+ESM or CommonJS config. The [`--bun` flag](https://bun.com/docs/pm/bunx)
+selects Bun even when Node is installed.
 
 Add it to `playwright.config.ts`:
 
@@ -57,18 +65,9 @@ export default defineConfig({
 });
 ```
 
-```sh
-npx playwright test --workers=10
-```
-
-For a one-off run, use `npx playwright test --reporter=playwright-mixtape-reporter`.
-The CLI flag replaces the configured reporter array; use your config to retain
-HTML, JSON or blob output.
-
-Requires patched **Node 22.24.0+, 24.24.0+, or 26.15.0+** on those release lines,
-and **Playwright Test 1.64.1–1.x**. Supports ESM and CommonJS Playwright configs.
-The package ships compiled ESM and TypeScript declarations; no compiler or loader
-is needed by consumers.
+Append `--workers=10` to either run command for ten worker lanes. For a
+one-off run, append `--reporter=playwright-mixtape-reporter`. This replaces the
+configured reporter array, so keep the config to retain HTML, JSON or blob output.
 
 ## The final mix
 
@@ -119,13 +118,14 @@ All integrations are disabled by default.
 
 ## Try the demo
 
-From a project with the package installed:
+Run either command from a project with the package installed.
 
 ```sh
 node node_modules/playwright-mixtape-reporter/dist/demo.js --workers=10 --scenario=failed --ai
+bun node_modules/playwright-mixtape-reporter/dist/demo.js --workers=10 --scenario=failed --ai
 ```
 
-From a source checkout, use `npm run demo -- --workers=10 --scenario=failed --ai`.
+From a source checkout, use `npm run demo --` or `bun run demo:bun` with the same flags.
 Add `--speed=2` for faster playback or `--speed=0.5` for a slower walkthrough.
 
 The demo and screenshots use simulated booking, payment, inventory and mobile

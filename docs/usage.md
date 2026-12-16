@@ -2,6 +2,26 @@
 
 [Package README](../README.md) · [Development guide](https://github.com/yuriidrapak/playwright-mixtape-reporter/blob/main/docs/development.md)
 
+## Node.js and Bun
+
+Use the same Playwright config, reporter options and imports with either runtime.
+The package ships compiled ESM and TypeScript declarations.
+
+| Runtime    | Playwright Test                           | Install Chromium for browser tests                    |
+| ---------- | ----------------------------------------- | ----------------------------------------------------- |
+| Node.js    | `npx playwright test`                     | `npx playwright install chromium`                     |
+| Bun 1.4.5+ | `bunx --bun --no-install playwright test` | `bunx --bun --no-install playwright install chromium` |
+
+For Bun, install both packages with
+`bun add -d playwright-mixtape-reporter @playwright/test`.
+The [Bun launcher](https://bun.com/docs/pm/bunx) honors Playwright's Node
+shebang by default. Put `--bun` before `playwright` to select Bun and
+`--no-install` to require the installed CLI. Use Playwright Test for the specs.
+Bun's built-in test runner uses a separate reporting API.
+
+In the examples below, you can replace `npx playwright` with
+`bunx --bun --no-install playwright`, including for sharding and merging reports.
+
 ## Configuration reference
 
 Pass options as the second item of the Playwright reporter tuple:
@@ -152,7 +172,7 @@ managed tools/hooks. Trusted-client execution is not a sandbox. See the
 [full local sign-in and CI connection guide](https://github.com/yuriidrapak/playwright-mixtape-reporter/blob/main/docs/ai-providers.md) for installation,
 supported surfaces, privacy boundaries and complete configuration.
 
-Built-in providers use native Node `fetch`, without SDK dependencies:
+Built-in providers use the runtime's native `fetch` without SDK dependencies.
 [OpenAI Responses](https://developers.openai.com/api/reference/resources/responses/methods/create)
 with `store: false`, or
 [Anthropic Messages](https://platform.claude.com/docs/en/api/messages/create)
@@ -254,6 +274,7 @@ Run the installed demo without browsers, credentials or network calls:
 
 ```sh
 node node_modules/playwright-mixtape-reporter/dist/demo.js --workers=10 --scenario=failed --ai
+bun node_modules/playwright-mixtape-reporter/dist/demo.js --workers=10 --scenario=failed --ai
 ```
 
 `--workers` accepts 1–64 (default 6). `--scenario` is `passed` (default) or
@@ -262,7 +283,7 @@ transfer-quote failure. Both include a recovered retry and a skip. `--ai` adds
 fixed illustrative suggestions. `--color-mode` accepts `auto`, `color` or `bw`.
 Use `--speed=2` for double speed or `--speed=0.5` for a slower walkthrough;
 the supported range is 0.25–8. From a source checkout, use `npm run demo --`
-followed by the same options.
+or `bun run demo:bun` with the same options.
 
 ### Environment variables
 
@@ -425,7 +446,7 @@ export const test = mergeTests(domain, resources);
   instrumented test-worker processes** in one shared time window, including
   fixture traffic between tests and the final snapshots of replaced retry
   workers. Each byte delta is counted once; unchanged snapshots contribute zero.
-  These rates include HTTP headers. Node HTTP/HTTPS socket counters cover Playwright API requests,
+  These rates include HTTP headers. The runtime's HTTP/HTTPS socket counters cover Playwright API requests,
   including contexts created by your API clients. Browser traffic uses
   [Playwright request sizes](https://playwright.dev/docs/api/class-request#request-sizes)
   from completed requests in the built-in `context`/`page` fixtures. Completed
