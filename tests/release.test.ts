@@ -42,7 +42,7 @@ test('the credential-isolated publication job runs its TypeScript verifier again
     );
     assert.match(
         publicationJob,
-        /- name: Publish verified bytes with OIDC and no lifecycle scripts\n        if: needs\.build\.outputs\.publish == 'true'/,
+        /- name: Publish verified bytes with OIDC and no lifecycle scripts\n        if: steps\.fresh-registry\.outputs\.publish == 'true'/,
     );
     assert.match(publicationJob, /contents: write\n      id-token: write/);
     assert.doesNotMatch(
@@ -110,6 +110,126 @@ test('the credential-isolated publication job runs its TypeScript verifier again
             assert.notEqual(verify(change).status, 0);
     } finally {
         await rm(directory, { recursive: true, force: true });
+    }
+});
+
+test('the final npm registry check rejects stale or conflicting publication state', async () => {
+    const workflow = await readFile(
+        new URL('../.github/workflows/publish.yml', import.meta.url),
+        'utf8',
+    );
+    const match = workflow.match(
+        /node --input-type=module-typescript <<'TS_REGISTRY'\n([\s\S]*?)\n {10}TS_REGISTRY/,
+    );
+    assert.ok(match?.[1]);
+    const source = match[1].replaceAll(/^ {10}/gm, '');
+    const dir = await mkdtemp(join(tmpdir(), 'mixtape-final-registry-'));
+    const name = 'playwright-mixtape-reporter';
+    const filename = `${name}-1.0.4.tgz`;
+    const bytes = Buffer.from('synthetic tested archive');
+    const integrity = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const entry = (value = integrity) => ({
+        name,
+        version: '1.0.4',
+        dist: { integrity: value },
+    });
+    const registry = (versions: unknown) => ({ name, versions });
+    const prelude = `
+    globalThis.fetch = async (_input: string | URL | Request, options?: RequestInit) => {
+        if (options?.redirect !== 'error' || new Headers(options.headers).has('authorization')) throw new Error('Unsafe request');
+        return new Response(process.env.SYNTHETIC_BODY, { status: Number(process.env.SYNTHETIC_STATUS) });
+    };
+    `;
+    try {
+        await mkdir(join(dir, 'release'));
+        await writeFile(join(dir, 'release', filename), bytes);
+        const script = join(dir, 'registry.mts');
+        await writeFile(script, source);
+        const typecheck = spawnSync(
+            process.execPath,
+            [
+                fileURLToPath(
+                    new URL(
+                        '../node_modules/typescript/bin/tsc',
+                        import.meta.url,
+                    ),
+                ),
+                '--noEmit',
+                '--strict',
+                '--module',
+                'NodeNext',
+                '--target',
+                'ES2022',
+                '--types',
+                'node',
+                '--typeRoots',
+                fileURLToPath(
+                    new URL('../node_modules/@types', import.meta.url),
+                ),
+                script,
+            ],
+            { cwd: dir, encoding: 'utf8', timeout: 30000 },
+        );
+        assert.equal(typecheck.status, 0, typecheck.stdout + typecheck.stderr);
+        const run = async (
+            status: number,
+            body: unknown,
+            buildPublish = 'true',
+        ) => {
+            const output = join(dir, 'output');
+            await writeFile(output, '');
+            const result = spawnSync(
+                process.versions.bun ? 'node' : process.execPath,
+                ['--input-type=module-typescript'],
+                {
+                    cwd: dir,
+                    input: prelude + source,
+                    encoding: 'utf8',
+                    timeout: 10000,
+                    env: {
+                        PATH: process.env.PATH,
+                        RELEASE_TAG: 'v1.0.4',
+                        PACKAGE_FILE: filename,
+                        EXPECTED_SHA256: sha256,
+                        BUILD_PUBLISH: buildPublish,
+                        GITHUB_OUTPUT: output,
+                        SYNTHETIC_STATUS: String(status),
+                        SYNTHETIC_BODY: JSON.stringify(body),
+                    },
+                },
+            );
+            return { result, output: await readFile(output, 'utf8') };
+        };
+        for (const build of ['true', 'false']) {
+            const existing = await run(
+                200,
+                registry({ '1.0.4': entry() }),
+                build,
+            );
+            assert.equal(existing.result.status, 0, existing.result.stderr);
+            assert.equal(existing.output, 'publish=false\n');
+        }
+        const missing = await run(
+            200,
+            registry({ '1.0.3': {}, '2.0.0-beta.1': {} }),
+        );
+        assert.equal(missing.result.status, 0, missing.result.stderr);
+        assert.equal(missing.output, 'publish=true\n');
+        for (const scenario of [
+            [200, registry({ '1.0.4': entry('wrong') }), 'true'],
+            [200, registry({ '1.0.3': {} }), 'false'],
+            [200, registry({ '1.0.5': {} }), 'true'],
+            [200, registry({ invalid: {} }), 'true'],
+            [500, {}, 'true'],
+            [404, {}, 'true'],
+        ] as const) {
+            const failure = await run(scenario[0], scenario[1], scenario[2]);
+            assert.notEqual(failure.result.status, 0);
+            assert.equal(failure.output, '');
+        }
+    } finally {
+        await rm(dir, { recursive: true, force: true });
     }
 });
 
