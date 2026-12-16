@@ -17,9 +17,13 @@ Live workers. Clear results. Optional AI analysis. Zero runtime dependencies.
 
 </div>
 
-![Live cassette deck with ten worker lanes, a recovered retry and retained results from the simulated demo.](https://raw.githubusercontent.com/yuriidrapak/playwright-mixtape-reporter/main/docs/assets/live-deck.png)
-
-<p align="center"><a href="https://github.com/yuriidrapak/playwright-mixtape-reporter/blob/main/docs/assets/demo.webm">▶ Watch the animated demo</a></p>
+<p align="center">
+  <a href="https://cdn.jsdelivr.net/gh/yuriidrapak/playwright-mixtape-reporter@main/docs/assets/demo.webm">
+    <img src="https://img.shields.io/badge/%E2%96%B6_Play_demo-0%3A16-8bd5ca?style=for-the-badge&amp;labelColor=363a4f" height="44" alt="Play the 16-second animated demo">
+    <br>
+    <img src="https://raw.githubusercontent.com/yuriidrapak/playwright-mixtape-reporter/main/docs/assets/live-deck.png" alt="Live cassette deck with ten worker lanes, a recovered retry and retained results from the simulated demo.">
+  </a>
+</p>
 
 - **Follow every worker:** spinning cassette reels, elapsed times, retries and keyboard inspection.
 - **Keep the results:** completed attempts stay in scrollback as the live deck updates.
