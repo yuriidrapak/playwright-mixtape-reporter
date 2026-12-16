@@ -37,6 +37,15 @@ test('the credential-isolated publication job runs its TypeScript verifier again
     const publicationJob = workflow.split('\n  publish:\n')[1];
     assert.ok(publicationJob);
     assert.doesNotMatch(
+        publicationJob.split('\n    steps:\n')[0] ?? '',
+        /\n    if:/,
+    );
+    assert.match(
+        publicationJob,
+        /- name: Publish verified bytes with OIDC and no lifecycle scripts\n        if: needs\.build\.outputs\.publish == 'true'/,
+    );
+    assert.match(publicationJob, /contents: write\n      id-token: write/);
+    assert.doesNotMatch(
         publicationJob,
         /actions\/checkout|npm ci|npm install|npm run build|node scripts\//,
     );
@@ -99,6 +108,180 @@ test('the credential-isolated publication job runs its TypeScript verifier again
             { RELEASE_TAG: 'main' },
         ])
             assert.notEqual(verify(change).status, 0);
+    } finally {
+        await rm(directory, { recursive: true, force: true });
+    }
+});
+
+test('GitHub release creation checks published bytes and tags and preserves existing releases', async () => {
+    const workflow = await readFile(
+        new URL('../.github/workflows/publish.yml', import.meta.url),
+        'utf8',
+    );
+    const match = workflow.match(
+        /node --input-type=module-typescript <<'TS_RELEASE'\n([\s\S]*?)\n {10}TS_RELEASE/,
+    );
+    assert.ok(match?.[1]);
+    const source = match[1].replaceAll(/^ {10}/gm, '');
+    const directory = await mkdtemp(join(tmpdir(), 'mixtape-github-release-'));
+    const filename = 'playwright-mixtape-reporter-1.0.4.tgz';
+    const bytes = Buffer.from('synthetic release artifact');
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const integrity = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
+    const commit = 'a'.repeat(40);
+    const registry = (latest = '1.0.4', sri = integrity) => [
+        200,
+        {
+            name: 'playwright-mixtape-reporter',
+            versions: {
+                '1.0.4': {
+                    name: 'playwright-mixtape-reporter',
+                    version: '1.0.4',
+                    dist: { integrity: sri },
+                },
+            },
+            'dist-tags': { latest },
+        },
+    ];
+    const ref = [200, { object: { type: 'commit', sha: commit } }];
+    const generated = [200, { body: 'Generated changes' }];
+    const prelude = `
+    const responses = JSON.parse(process.env.SYNTHETIC_RESPONSES!);
+    globalThis.setTimeout = ((callback: () => void) => { callback(); return 0; }) as unknown as typeof setTimeout;
+    globalThis.fetch = async (input: string | URL | Request, options?: RequestInit) => {
+        console.log(JSON.stringify({ url: String(input), method: options?.method ?? 'GET', body: options?.body ? JSON.parse(String(options.body)) : null, authenticated: new Headers(options?.headers).has('authorization'), redirect: options?.redirect }));
+        const next = responses.shift();
+        if (!next) throw new Error('Unexpected request');
+        return new Response(JSON.stringify(next[1] ?? {}), { status: next[0] });
+    };
+    `;
+    try {
+        await mkdir(join(directory, 'release'));
+        await writeFile(join(directory, 'release', filename), bytes);
+        const input = join(directory, 'release.mts');
+        await writeFile(input, source);
+        const typecheck = spawnSync(
+            process.execPath,
+            [
+                fileURLToPath(
+                    new URL(
+                        '../node_modules/typescript/bin/tsc',
+                        import.meta.url,
+                    ),
+                ),
+                '--noEmit',
+                '--strict',
+                '--module',
+                'NodeNext',
+                '--target',
+                'ES2022',
+                '--types',
+                'node',
+                '--typeRoots',
+                fileURLToPath(
+                    new URL('../node_modules/@types', import.meta.url),
+                ),
+                input,
+            ],
+            { cwd: directory, encoding: 'utf8', timeout: 30000 },
+        );
+        assert.equal(typecheck.status, 0, typecheck.stdout + typecheck.stderr);
+        const run = (responses: unknown[], changes: NodeJS.ProcessEnv = {}) =>
+            spawnSync(
+                process.versions.bun ? 'node' : process.execPath,
+                ['--input-type=module-typescript'],
+                {
+                    cwd: directory,
+                    input: prelude + source,
+                    encoding: 'utf8',
+                    timeout: 10000,
+                    env: {
+                        PATH: process.env.PATH,
+                        GITHUB_REPOSITORY:
+                            'yuriidrapak/playwright-mixtape-reporter',
+                        GITHUB_SHA: commit,
+                        GH_TOKEN: 'synthetic-secret',
+                        RELEASE_TAG: 'v1.0.4',
+                        PACKAGE_FILE: filename,
+                        EXPECTED_SHA256: sha256,
+                        SYNTHETIC_RESPONSES: JSON.stringify(responses),
+                        ...changes,
+                    },
+                },
+            );
+        for (const latest of ['1.0.4', '1.1.0']) {
+            const result = run([
+                registry(latest),
+                ref,
+                [404],
+                generated,
+                [201, {}],
+            ]);
+            assert.equal(result.status, 0, result.stderr);
+            const calls = result.stdout
+                .split('\n')
+                .filter((line) => line.startsWith('{'))
+                .map((line) => JSON.parse(line));
+            assert.equal(calls[0].authenticated, false);
+            assert.ok(calls.every((call) => call.redirect === 'error'));
+            assert.equal(
+                calls.at(-1).body.make_latest,
+                latest === '1.0.4' ? 'true' : 'false',
+            );
+            assert.match(
+                calls.at(-1).body.body,
+                /npmjs\.com\/package\/playwright-mixtape-reporter\/v\/1\.0\.4/,
+            );
+            assert.match(calls.at(-1).body.body, /Generated changes/);
+            assert.match(calls.at(-1).body.body, new RegExp(sha256));
+        }
+        const existing = run([
+            registry(),
+            ref,
+            [200, { tag_name: 'v1.0.4', draft: false, prerelease: false }],
+        ]);
+        assert.equal(existing.status, 0, existing.stderr);
+        assert.doesNotMatch(existing.stdout, /"method":"POST"/);
+        const annotated = run([
+            registry(),
+            [200, { object: { type: 'tag', sha: 'b'.repeat(40) } }],
+            ref,
+            [200, { tag_name: 'v1.0.4', draft: false, prerelease: false }],
+        ]);
+        assert.equal(annotated.status, 0, annotated.stderr);
+        const retry = run([
+            [404],
+            registry(),
+            ref,
+            [200, { tag_name: 'v1.0.4', draft: false, prerelease: false }],
+        ]);
+        assert.equal(retry.status, 0, retry.stderr);
+        for (const responses of [
+            [registry('1.0.4', 'wrong')],
+            [
+                registry(),
+                [200, { object: { type: 'commit', sha: 'c'.repeat(40) } }],
+            ],
+            [
+                registry(),
+                ref,
+                [200, { tag_name: 'v1.0.4', draft: true, prerelease: false }],
+            ],
+            [
+                registry(),
+                ref,
+                [200, { tag_name: 'v1.0.4', draft: false, prerelease: true }],
+            ],
+            [registry(), ref, [403, { message: 'synthetic-secret' }]],
+        ]) {
+            const result = run(responses);
+            assert.notEqual(result.status, 0);
+            assert.doesNotMatch(result.stderr, /synthetic-secret/);
+            assert.doesNotMatch(result.stdout, /"method":"POST"/);
+        }
+        const wrongHash = run([], { EXPECTED_SHA256: '0'.repeat(64) });
+        assert.notEqual(wrongHash.status, 0);
+        assert.equal(wrongHash.stdout, '');
     } finally {
         await rm(directory, { recursive: true, force: true });
     }

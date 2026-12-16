@@ -2,7 +2,8 @@
 
 Publish through **Actions → Publish npm package → Run workflow** after the
 release changes have merged to `main`. Merges, tags and GitHub Releases do not
-publish automatically. The workflow does not bump versions.
+publish to npm automatically. The workflow does not bump versions. A successful
+publication run also creates the matching GitHub Release.
 
 ## Prepare a version
 
@@ -94,13 +95,23 @@ when troubleshooting authorization failures.
    SHA-256, then publishes the explicit `./release/<filename>` path using
    `--ignore-scripts` and OIDC/provenance. It has no checkout, dependency install,
    build, package execution or shared dependency cache.
-5. Verify the registry version, provenance and downloaded archive digest. Keep
-   the tested artifact unchanged.
+5. After publication, the final job verifies the npm archive integrity against
+   the tested artifact and confirms the tag's commit. It creates a GitHub Release
+   with generated notes, the npm version link and tarball checksum. The release is
+   marked as latest when npm's `latest` dist-tag points to that version. The job's
+   `contents: write` token is used only in the release step.
+6. Verify the registry version, provenance and downloaded archive digest. Check
+   that the matching GitHub Release links to the published npm version. Keep the
+   tested artifact unchanged.
 
 For failures after tag creation, investigate the failed gate and rerun the same
 tag run. Identical published artifacts can be retried; different bytes for an
 existing version are rejected. Never delete/recreate a release tag or bypass a
-failed check. Provenance records build origin, not code safety.
+failed check. If npm publication succeeded but GitHub Release creation failed,
+rerun the same tag run. The workflow verifies the existing npm artifact before
+retrying release creation. Existing published GitHub Releases are left unchanged;
+resolve conflicting drafts or prereleases before retrying. Provenance records
+build origin, not code safety.
 
 ## VS Code companion
 
