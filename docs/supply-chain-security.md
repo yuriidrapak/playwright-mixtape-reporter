@@ -65,7 +65,10 @@ GitHub Actions are pinned to commit SHAs. Release validation and publication are
 separate jobs: only the final job receives OIDC publishing permission and the npm
 environment. It receives the tested tarball, verifies its identity and digest,
 then publishes without checking out source, installing dependencies or executing
-package code. Every required check must pass for the exact release commit.
+package code. After npm confirms the tested archive, the same job uses
+repository contents write permission to create the matching GitHub Release.
+It verifies the existing tag and leaves an existing published release unchanged.
+Every required check must pass for the exact release commit.
 
 Protect release tags, repository access and the publishing environment. OIDC does
 not disable alternate token-based publication; restrict those paths on npm.
