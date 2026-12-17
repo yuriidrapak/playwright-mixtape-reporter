@@ -25,8 +25,10 @@ function result(
 
 const paint = (value: string, tone: Tone): string =>
     `\u001b[${palette[tone]}m${value}\u001b[0m`;
-const plain = (run: LiveRun, columns = 80, rows = 24, frame = 0): string =>
-    renderWorkerPanel(run, columns, rows, frame, (value) => value).join('\n');
+const plain = (run: LiveRun, columns = 80, rows = 24, elapsedMs = 0): string =>
+    renderWorkerPanel(run, columns, rows, elapsedMs, (value) => value).join(
+        '\n',
+    );
 
 test('shows actual parallel slots for 2, 3, 5, 6 and 10 configured workers', () => {
     for (const capacity of [2, 3, 5, 6, 10]) {
@@ -59,6 +61,46 @@ test('shows actual parallel slots for 2, 3, 5, 6 and 10 configured workers', () 
         );
         assert.match(output, /0\/100 DONE 0\.0%/);
         assert.doesNotMatch(output, /ATTEMPT|\[1\/\d+\]/);
+    }
+});
+
+test('renders and completes 0, 1, 32 and 64 parallel slots at a 120 fps cadence', () => {
+    for (const workers of [0, 1, 32, 64]) {
+        const run = new LiveRun(() => 0);
+        const rows = Math.max(24, workers + 7);
+        run.reset(workers, workers);
+        const tests = Array.from({ length: workers }, (_, slot) => item(slot));
+        tests.forEach((current, slot) => run.begin(current, result(slot)));
+        const initial = renderWorkerPanel(run, 136, rows, 0, paint);
+        const next = renderWorkerPanel(run, 136, rows, 6 * (1000 / 120), paint);
+        for (const panel of [initial, next]) {
+            assert.ok(panel.length <= rows - 3);
+            assert.ok(panel.every((line) => displayWidth(line) === 135));
+            const output = stripVTControlCharacters(panel.join('\n'));
+            assert.match(output, new RegExp(`${workers}/${workers} RUN`));
+            assert.equal((output.match(/⟦.-.⟧/g) ?? []).length, workers);
+            for (const current of tests)
+                assert.ok(output.includes(current.title));
+        }
+        assert.equal(run.peak, workers);
+        if (workers === 0) {
+            assert.deepEqual(initial, next);
+            assert.doesNotMatch(initial.join('\n'), /CURRENT TEST/);
+        } else {
+            assert.notDeepEqual(initial, next);
+        }
+
+        tests.forEach((current, slot) =>
+            run.end(current, result(slot), 'passed'),
+        );
+        assert.equal(run.active, 0);
+        assert.equal(run.done, workers);
+        assert.match(
+            plain(run, 136, rows),
+            new RegExp(
+                `${workers}/${workers} DONE ${workers ? '100' : '0'}\\.0%`,
+            ),
+        );
     }
 });
 
@@ -118,7 +160,7 @@ test('measures elapsed execution and completion independently of the animation p
     assert.match(plain(run), /1\/5 DONE 20\.0%/);
     const stationary = plain(run, 80, 24, 0);
     assert.equal(
-        plain(run, 80, 24, 4),
+        plain(run, 80, 24, 480),
         stationary,
         'Idle runners must not animate',
     );
@@ -148,7 +190,7 @@ test('spins both cassette reels only for busy runners with stable state colors',
     run.begin(item(), result());
     now = 1_000;
     const first = renderWorkerPanel(run, 100, 24, 0, paint);
-    const second = renderWorkerPanel(run, 100, 24, 2, paint);
+    const second = renderWorkerPanel(run, 100, 24, 240, paint);
     const busy1 =
         first.find((line) =>
             stripVTControlCharacters(line).includes('API00001'),
@@ -187,6 +229,35 @@ test('spins both cassette reels only for busy runners with stable state colors',
             `\u001b[${palette.muted}m`,
         ),
     );
+});
+
+test('rotates the reels in staggered single-dot steps over a 1.2 second turn', () => {
+    const run = new LiveRun(() => 0);
+    run.reset(1, 1);
+    run.begin(item(), result());
+    const reelsAt = (elapsedMs: number) => {
+        const reels = /⟦([⠁-⣿])-([⠁-⣿])⟧/.exec(plain(run, 80, 24, elapsedMs));
+        assert.ok(reels);
+        return [reels[1]!, reels[2]!];
+    };
+    const initial = reelsAt(0);
+    assert.deepEqual(reelsAt(1000 / 120), initial);
+    assert.deepEqual(reelsAt(1000 / 60), initial);
+    const staggered = reelsAt(37.5);
+    assert.equal(staggered[0], initial[0]);
+    assert.notEqual(staggered[1], initial[1]);
+    assert.deepEqual(reelsAt(1200), initial);
+    assert.deepEqual(reelsAt(2437.5), staggered);
+
+    const positions = Array.from({ length: 16 }, (_, index) =>
+        reelsAt(index * 75)[0]!.charCodeAt(0),
+    );
+    assert.equal(new Set(positions).size, 16);
+    for (const [index, position] of positions.entries()) {
+        const changed = position ^ positions[(index + 1) % positions.length]!;
+        assert.ok(changed > 0);
+        assert.equal(changed & (changed - 1), 0);
+    }
 });
 
 test('fits 10 runner slots in narrow, short and wide terminals without wrapping the panel', () => {
@@ -312,22 +383,55 @@ test('expected failures and interrupted results preserve their actual final clas
     assert.equal(run.counts.passed, 1, 'Repeated events must not double-count');
 });
 
-test('pages real runner states when a short narrow terminal cannot display every lane at once', () => {
-    const run = new LiveRun(() => 0);
-    run.reset(10, 10);
-    for (let slot = 0; slot < 10; slot++) run.begin(item(slot), result(slot));
-    const outputs = [0, 16].map((frame) =>
-        renderWorkerPanel(run, 32, 8, frame, (value) => value),
-    );
-    outputs.forEach((lines, page) => {
-        assert.ok(lines.length <= 5);
-        assert.ok(lines[0]?.includes(`PAGE ${page + 1}/2`));
-        for (const line of lines) assert.ok(displayWidth(line) < 32, line);
-    });
-    const all = outputs.flat().join('\n');
-    assert.equal(all.match(/⟦.-.⟧/g)?.length, 10);
-    assert.doesNotMatch(all, /W\d{2}|\bSTATE\b|\bTAKES\b|\bCASSETTE\b/);
-    assert.equal(run.done, 0);
+test('keeps every runner accessible on stable compact pages independent of frame rate', () => {
+    for (const workers of [10, 32, 64]) {
+        const run = new LiveRun(() => 0);
+        run.reset(workers, workers);
+        for (let slot = 0; slot < workers; slot++)
+            run.begin(item(slot), result(slot));
+        const pageSize = 6;
+        const pages = Math.ceil(workers / pageSize);
+        const outputs = Array.from({ length: pages }, (_, page) =>
+            renderWorkerPanel(run, 32, 8, page * 1920, (value) => value),
+        );
+        outputs.forEach((lines, page) => {
+            assert.equal(lines.length, 5);
+            assert.ok(lines[0]?.includes(`PAGE ${page + 1}/${pages}`));
+            for (const line of lines) assert.ok(displayWidth(line) < 32, line);
+            assert.equal(
+                lines.join('\n').match(/⟦.-.⟧/g)?.length,
+                Math.min(pageSize, workers - page * pageSize),
+            );
+        });
+        const all = outputs.flat().join('\n');
+        assert.equal(all.match(/⟦.-.⟧/g)?.length, workers);
+        assert.doesNotMatch(all, /W\d{2}|\bSTATE\b|\bTAKES\b|\bCASSETTE\b/);
+        assert.equal(run.done, 0);
+
+        const highRate = renderWorkerPanel(run, 32, 8, 1919, (value) => value);
+        assert.ok(highRate[0]?.includes(`PAGE 1/${pages}`));
+        const next = renderWorkerPanel(run, 32, 8, 1925, (value) => value);
+        assert.ok(next[0]?.includes(`PAGE 2/${pages}`));
+        const pinned = renderWorkerPanel(
+            run,
+            32,
+            9,
+            0,
+            (value) => value,
+            undefined,
+            {
+                enabled: true,
+                selected: workers - 1,
+                inspecting: false,
+                held: false,
+            },
+        );
+        assert.ok(pinned[0]?.includes(`PAGE ${pages}/${pages}`));
+        assert.match(pinned.join('\n'), /›⟦/);
+        const tooShort = renderWorkerPanel(run, 32, 6, 1925, (value) => value);
+        assert.equal(tooShort.length, 3);
+        assert.doesNotMatch(tooShort.join('\n'), /PAGE|⟦/);
+    }
 });
 
 test('clears completed workers and shows a fresh smooth ramp even for immediate handoffs', () => {

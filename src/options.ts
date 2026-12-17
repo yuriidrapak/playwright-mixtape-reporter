@@ -10,6 +10,8 @@ export interface MixtapeReporterOptions {
     theme?: 'cassette' | 'compact';
     /** Show live parallel runners on color-capable interactive terminals. Default: true. */
     animations?: boolean;
+    /** Target live refresh rate, an integer from 1 to 120. Default: 120 fps. */
+    animationFps?: number;
     /** Keyboard runner inspection and display hold on an unclaimed input TTY. Default: true. */
     interactive?: boolean;
     /** Forward test stdout/stderr, including console.log/error. Default: false. */
@@ -44,6 +46,7 @@ export interface ResolvedOptions {
     colors: boolean;
     monochrome: boolean;
     animations: boolean;
+    animationFps: number;
     interactive: boolean;
     showLogs: boolean;
     showMetrics: boolean;
@@ -151,6 +154,15 @@ export function resolveOptions(
         options.animations ??
         booleanEnv('PLAYWRIGHT_MIXTAPE_ANIMATIONS') ??
         true;
+    const fpsEnvironment = process.env.PLAYWRIGHT_MIXTAPE_ANIMATION_FPS;
+    const fps =
+        options.animationFps === undefined && fpsEnvironment
+            ? Number(fpsEnvironment)
+            : options.animationFps;
+    if (fps !== undefined && (!Number.isInteger(fps) || fps < 1 || fps > 120))
+        throw new TypeError(
+            'animationFps / PLAYWRIGHT_MIXTAPE_ANIMATION_FPS must be an integer from 1 to 120',
+        );
     const integrations = validateIntegrations(options.integrations);
     return {
         title: options.title ?? 'Playwright Mixtape Reporter',
@@ -164,6 +176,7 @@ export function resolveOptions(
             Boolean(process.stdout.isTTY) &&
             !inCI &&
             process.env.TERM !== 'dumb',
+        animationFps: fps ?? 120,
         showLogs:
             options.showLogs ??
             options.printOutput ??

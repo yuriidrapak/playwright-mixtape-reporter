@@ -5,9 +5,10 @@ the reporter's total overhead for a terminal or test suite.
 
 ## Runtime budgets
 
-- One unreferenced 120 ms animation timer. Patch changed cells, skip periodic
-  frames under stdout backpressure and avoid synchronous filesystem work in
-  animation. Static/CI output does not animate.
+- One unreferenced animation timer targeting 120 fps, or about 8.33 ms between
+  deadlines by default. Skip missed deadlines and frames
+  under stdout backpressure. Patch changed cells and avoid synchronous filesystem
+  work in animation. Static/CI output does not animate.
 - Fit the live panel to terminal height while retaining completed results in
   scrollback. Preserve Unicode/grapheme widths when optimizing layout.
 - Poll optional metrics about once per second, with at most 16 concurrent reads
@@ -32,9 +33,13 @@ npm run check
 npm run test:browser # for browser/metrics changes
 ```
 
-`scripts/benchmark.ts` warms the renderer and reports the ten-worker render/diff
-median, p95, changed text bytes per frame and frame interval. It excludes terminal
-writes, metrics polling, Playwright execution, diagnostics and integrations.
+`scripts/benchmark.ts` measures color rendering and text diffing for ten workers
+at a reference interval of 120 ms and 0, 1, 32 and 64 workers on a simulated
+120 fps timeline.
+The 64-worker workload includes full lanes and compact pages. Each case reports
+median and p95 time, mean patch text bytes per frame and the target interval.
+It excludes timer scheduling, terminal writes, metrics polling, Playwright
+execution, diagnostics and integrations.
 Compare before/after on the same machine, runtime and workload. Avoid brittle
 millisecond CI thresholds on shared runners.
 

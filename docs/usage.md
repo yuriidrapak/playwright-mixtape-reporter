@@ -56,6 +56,7 @@ export default defineConfig({
 | `theme`                      | `'cassette' \| 'compact'`   | `'cassette'`                                 | Retro ANSI colors and compact live worker deck, or the original static layout.                                               |
 | `colorMode`                  | `'auto' \| 'color' \| 'bw'` | `'auto'`                                     | Detect ANSI color, force it on, or produce plain B&W output.                                                                 |
 | `animations`                 | `boolean`                   | `true`                                       | Request the live worker deck; terminal conditions below still apply.                                                         |
+| `animationFps`               | `number`                    | `120`                                        | Target live refresh rate in frames per second. Accepts integers from 1 through 120.                                          |
 | `interactive`                | `boolean`                   | `true`                                       | Arrow-key selection, Enter inspection, and display hold on an unclaimed input TTY.                                           |
 | `showLogs`                   | `boolean`                   | `false`                                      | Forward test stdout/stderr, including test `console.log` and `console.error`.                                                |
 | `showMetrics`                | `boolean`                   | `false`                                      | Add CPU and network meters to the one-line live header; network requires the metrics fixture below.                          |
@@ -282,19 +283,22 @@ bun node_modules/playwright-mixtape-reporter/dist/demo.js --workers=10 --scenari
 transfer-quote failure. Both include a recovered retry and a skip. `--ai` adds
 fixed illustrative suggestions. `--color-mode` accepts `auto`, `color` or `bw`.
 Use `--speed=2` for double speed or `--speed=0.5` for a slower walkthrough;
-the supported range is 0.25–8. From a source checkout, use `npm run demo --`
+the supported range is 0.25–8. Use `--fps=60` to lower the live refresh cap from
+its default of 120 fps.
+`--workers` accepts 0 through 64. From a source checkout, use `npm run demo --`
 or `bun run demo:bun` with the same options.
 
 ### Environment variables
 
-| Variable                          | Values                    | Default    |
-| --------------------------------- | ------------------------- | ---------- |
-| `PLAYWRIGHT_MIXTAPE_COLOR_MODE`   | `auto`, `color`, `bw`     | `auto`     |
-| `PLAYWRIGHT_MIXTAPE_THEME`        | `cassette`, `compact`     | `cassette` |
-| `PLAYWRIGHT_MIXTAPE_ANIMATIONS`   | `true`, `false`, `1`, `0` | `true`     |
-| `PLAYWRIGHT_MIXTAPE_INTERACTIVE`  | `true`, `false`, `1`, `0` | `true`     |
-| `PLAYWRIGHT_MIXTAPE_SHOW_LOGS`    | `true`, `false`, `1`, `0` | `false`    |
-| `PLAYWRIGHT_MIXTAPE_SHOW_METRICS` | `true`, `false`, `1`, `0` | `false`    |
+| Variable                           | Values                    | Default    |
+| ---------------------------------- | ------------------------- | ---------- |
+| `PLAYWRIGHT_MIXTAPE_COLOR_MODE`    | `auto`, `color`, `bw`     | `auto`     |
+| `PLAYWRIGHT_MIXTAPE_THEME`         | `cassette`, `compact`     | `cassette` |
+| `PLAYWRIGHT_MIXTAPE_ANIMATIONS`    | `true`, `false`, `1`, `0` | `true`     |
+| `PLAYWRIGHT_MIXTAPE_ANIMATION_FPS` | Integer from `1` to `120` | `120`      |
+| `PLAYWRIGHT_MIXTAPE_INTERACTIVE`   | `true`, `false`, `1`, `0` | `true`     |
+| `PLAYWRIGHT_MIXTAPE_SHOW_LOGS`     | `true`, `false`, `1`, `0` | `false`    |
+| `PLAYWRIGHT_MIXTAPE_SHOW_METRICS`  | `true`, `false`, `1`, `0` | `false`    |
 
 Explicit options take precedence over their matching environment variables.
 `showLogs` takes precedence over `printOutput`, which takes precedence over
@@ -338,6 +342,11 @@ Animation requires all of these conditions:
 Forcing color does not bypass the TTY, CI, or theme requirements. Other nonempty
 `CI` values disable animation. Redirected output and B&W are always static.
 
+The live deck targets 120 fps by default. Each reel completes a turn in 1.2
+seconds at any refresh rate. Supporting terminals present each patch as a
+synchronized update. The reporter skips expired deadlines and pauses periodic
+updates while stdout is backpressured or a forwarded log line is incomplete.
+
 ## Appearance and alignment
 
 The cassette theme uses teal running lanes, green passed results, red failures,
@@ -359,7 +368,9 @@ The deck follows actual Playwright start/end events. Each cassette represents a
 logical `parallelIndex` slot, without a displayed worker ID. When Playwright
 restarts a worker process, its replacement reuses the same cassette position.
 Configure concurrency through Playwright's `workers` setting or `--workers`;
-the reporter adapts to 2, 3, 5, 6, 10, and larger worker counts.
+the reporter adapts the layout to the worker count and terminal size. Compact
+pages rotate about every two seconds at any refresh rate. Empty runs skip the
+live panel and still print the final summary.
 
 ```text
       TIME  CURRENT TEST                                             ATTEMPT

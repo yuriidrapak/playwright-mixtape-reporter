@@ -73,6 +73,9 @@ Append `--workers=10` to either run command for ten worker lanes. For a
 one-off run, append `--reporter=playwright-mixtape-reporter`. This replaces the
 configured reporter array, so keep the config to retain HTML, JSON or blob output.
 
+The interactive cassette deck targets 120 fps automatically. Set
+`animationFps: 60` in the reporter options for a lower refresh cap.
+
 ## The final mix
 
 ![Final report with failure details, result counts and illustrative AI analysis from simulated demo events.](https://raw.githubusercontent.com/yuriidrapak/playwright-mixtape-reporter/main/docs/assets/final-mix.png)
@@ -131,6 +134,7 @@ bun node_modules/playwright-mixtape-reporter/dist/demo.js --workers=10 --scenari
 
 From a source checkout, use `npm run demo --` or `bun run demo:bun` with the same flags.
 Add `--speed=2` for faster playback or `--speed=0.5` for a slower walkthrough.
+Use `--workers=64` to preview a large deck or `--fps=60` for a lower refresh cap.
 
 The demo and screenshots use simulated booking, payment, inventory and mobile
 events. AI text is illustrative; the demo makes no network or model requests.

@@ -105,8 +105,8 @@ export function createDemoCases(
     workers: number,
     scenario: DemoScenario,
 ): DemoCase[] {
-    if (!Number.isInteger(workers) || workers < 1 || workers > 64)
-        throw new Error('--workers must be an integer between 1 and 64');
+    if (!Number.isInteger(workers) || workers < 0 || workers > 64)
+        throw new Error('--workers must be an integer between 0 and 64');
     if (scenario === 'failed' && workers < 2)
         throw new Error('--scenario=failed requires at least two workers');
     return Array.from({ length: workers * 3 }, (_, index) => {

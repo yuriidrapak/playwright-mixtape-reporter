@@ -78,7 +78,7 @@ export default {
 );
 
 test(
-    'shows all 10 real Playwright runners concurrently in a pseudo-terminal',
+    'shows all 10 real Playwright runners concurrently in a pseudo-terminal at 120 fps',
     {
         timeout: 45_000,
         skip:
@@ -110,6 +110,7 @@ test(
                 {
                     MIXTAPE_REPORTER_TEST_BARRIER: barrier,
                     MIXTAPE_REPORTER_TEST_WORKERS: '10',
+                    PLAYWRIGHT_MIXTAPE_ANIMATION_FPS: '',
                 },
             );
             assert.equal(execution.code, 0, execution.output);

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { mock, test } from 'node:test';
+import { mock, test, type TestContext } from 'node:test';
 import { stripVTControlCharacters } from 'node:util';
 import { resolveOptions, type MixtapeReporterOptions } from '../src/options.ts';
 import { Terminal } from '../src/terminal.ts';
 import { displayWidth } from '../src/layout.ts';
 import { palette } from '../src/colors.ts';
+import { MetricsMonitor } from '../src/metrics-monitor.ts';
 
 function environment(values: Record<string, string | undefined>): () => void {
     const before = new Map(
@@ -43,6 +44,16 @@ function terminalSize(isTTY: boolean, columns = 80): () => void {
         if (beforeColumns)
             Object.defineProperty(process.stdout, 'columns', beforeColumns);
         else Reflect.deleteProperty(process.stdout, 'columns');
+    };
+}
+
+function animationClock(context: TestContext): (milliseconds: number) => void {
+    let now = 0;
+    context.mock.method(performance, 'now', () => now);
+    context.mock.timers.enable({ apis: ['setTimeout'] });
+    return (milliseconds) => {
+        now += milliseconds;
+        context.mock.timers.tick(milliseconds);
     };
 }
 
@@ -129,9 +140,13 @@ test('aligns every status marker and wraps test text in color and BW layouts', (
 });
 
 test('animates actual runners without overwriting results or partial test logs, then disposes the timer', (context) => {
-    const restoreEnv = environment({ CI: undefined, TERM: 'xterm-256color' });
+    const restoreEnv = environment({
+        CI: undefined,
+        TERM: 'xterm-256color',
+        PLAYWRIGHT_MIXTAPE_ANIMATION_FPS: undefined,
+    });
     const restoreTTY = terminalSize(true);
-    context.mock.timers.enable({ apis: ['setInterval'] });
+    const advance = animationClock(context);
     let output = '';
     const stdout = mock.method(
         process.stdout,
@@ -161,7 +176,7 @@ test('animates actual runners without overwriting results or partial test logs, 
             duration: 1_000,
         };
         terminal.beginTest(active, result);
-        context.mock.timers.tick(120);
+        advance(120);
         assert.notEqual(output, first);
         assert.ok(
             output.includes('\u001b[3G'),
@@ -172,7 +187,7 @@ test('animates actual runners without overwriting results or partial test logs, 
 
         terminal.forward('partial console log', process.stdout);
         const partial = output;
-        context.mock.timers.tick(480);
+        advance(480);
         assert.equal(
             output,
             partial,
@@ -185,14 +200,14 @@ test('animates actual runners without overwriting results or partial test logs, 
                 'partial console log\n  [PASS] API00001\n',
             ),
         );
-        context.mock.timers.tick(120);
+        advance(120);
         assert.match(stripVTControlCharacters(output), /0\/2 RUN/);
         assert.match(stripVTControlCharacters(output), /1\/2 DONE 50\.0%/);
 
         terminal.stop();
         terminal.write('Summary: passed\n');
         const stopped = output;
-        context.mock.timers.tick(2_000);
+        advance(2_000);
         assert.equal(output, stopped, 'Timer must stop before final output');
         assert.ok(
             stripVTControlCharacters(output).endsWith('Summary: passed\n'),
@@ -206,10 +221,172 @@ test('animates actual runners without overwriting results or partial test logs, 
     }
 });
 
-test('inserts wrapped results above the retained panel and patches only live cells', (context) => {
+test('defaults to 120 frame deadlines per second and skips missed or backpressured frames', (context) => {
+    const restoreEnv = environment({
+        CI: undefined,
+        TERM: 'xterm-256color',
+        PLAYWRIGHT_MIXTAPE_ANIMATION_FPS: undefined,
+    });
+    const restoreTTY = terminalSize(true);
+    const advance = animationClock(context);
+    const beforeDrain = Object.getOwnPropertyDescriptor(
+        process.stdout,
+        'writableNeedDrain',
+    );
+    let blocked = false;
+    let drawAttempts = 0;
+    Object.defineProperty(process.stdout, 'writableNeedDrain', {
+        configurable: true,
+        get: () => {
+            drawAttempts++;
+            return blocked;
+        },
+    });
+    const stdout = context.mock.method(process.stdout, 'write', () => true);
+    context.mock.method(MetricsMonitor.prototype, 'start', () => {});
+    const poll = context.mock.method(
+        MetricsMonitor.prototype,
+        'poll',
+        async () => {},
+    );
+    const terminal = new Terminal(
+        resolveOptions({
+            colorMode: 'color',
+            interactive: false,
+            showMetrics: true,
+        }),
+    );
+    try {
+        terminal.header(1, 1);
+        terminal.start();
+        terminal.start();
+        terminal.beginTest(
+            { title: 'Active worker 🎵', expectedStatus: 'passed', retries: 0 },
+            {
+                parallelIndex: 0,
+                workerIndex: 0,
+                retry: 0,
+                status: 'passed',
+                duration: 0,
+            },
+        );
+        const initialWrites = stdout.mock.callCount();
+        const initialDraws = drawAttempts;
+        advance(8);
+        assert.equal(drawAttempts, initialDraws);
+        advance(1);
+        assert.equal(stdout.mock.callCount(), initialWrites + 1);
+        for (let elapsed = 9; elapsed < 1000; elapsed++) advance(1);
+        assert.equal(drawAttempts, initialDraws + 120);
+        const writes = stdout.mock.callCount();
+        assert.ok(writes > initialWrites + 1);
+        assert.ok(
+            writes < initialWrites + 120,
+            'Unchanged cells produce no output',
+        );
+        assert.equal(poll.mock.callCount(), 1, 'Poll metrics once per second');
+
+        advance(515);
+        assert.equal(
+            drawAttempts,
+            initialDraws + 121,
+            'Skip expired frames after a stall',
+        );
+        assert.equal(stdout.mock.callCount(), writes + 1);
+        blocked = true;
+        for (let elapsed = 0; elapsed < 50; elapsed++) advance(1);
+        assert.equal(stdout.mock.callCount(), writes + 1);
+        blocked = false;
+        advance(9);
+        assert.equal(stdout.mock.callCount(), writes + 2);
+        assert.equal(poll.mock.callCount(), 1);
+
+        terminal.stop();
+        const stopped = stdout.mock.callCount();
+        const stoppedDraws = drawAttempts;
+        advance(1_000);
+        assert.equal(stdout.mock.callCount(), stopped);
+        assert.equal(drawAttempts, stoppedDraws);
+    } finally {
+        terminal.stop();
+        stdout.mock.restore();
+        if (beforeDrain)
+            Object.defineProperty(
+                process.stdout,
+                'writableNeedDrain',
+                beforeDrain,
+            );
+        else Reflect.deleteProperty(process.stdout, 'writableNeedDrain');
+        restoreTTY();
+        restoreEnv();
+    }
+});
+
+test('leaves empty runs static and can show the first assigned slot when configured with zero workers', (context) => {
     const restoreEnv = environment({ CI: undefined, TERM: 'xterm-256color' });
+    const restoreTTY = terminalSize(true);
+    const advance = animationClock(context);
+    let output = '';
+    const stdout = context.mock.method(
+        process.stdout,
+        'write',
+        (chunk: string) => {
+            output += chunk;
+            return true;
+        },
+    );
+    const terminal = new Terminal(
+        resolveOptions({
+            colorMode: 'color',
+            animationFps: 120,
+            interactive: false,
+        }),
+    );
+    try {
+        for (const workers of [0, 1, 32, 64]) {
+            terminal.header(0, workers);
+            const header = output;
+            terminal.start();
+            advance(500);
+            terminal.stop();
+            assert.equal(output, header);
+        }
+        terminal.header(1, 0);
+        terminal.start();
+        assert.match(stripVTControlCharacters(output), /0\/0 RUN/);
+        terminal.beginTest(
+            {
+                title: 'First assigned worker',
+                expectedStatus: 'passed',
+                retries: 0,
+            },
+            {
+                parallelIndex: 0,
+                workerIndex: 0,
+                retry: 0,
+                status: 'passed',
+                duration: 0,
+            },
+        );
+        advance(9);
+        assert.match(stripVTControlCharacters(output), /1\/1 RUN/);
+        assert.match(stripVTControlCharacters(output), /First assigned worker/);
+    } finally {
+        terminal.stop();
+        stdout.mock.restore();
+        restoreTTY();
+        restoreEnv();
+    }
+});
+
+test('inserts wrapped results above the retained panel and patches only live cells', (context) => {
+    const restoreEnv = environment({
+        CI: undefined,
+        TERM: 'xterm-256color',
+        PLAYWRIGHT_MIXTAPE_ANIMATION_FPS: undefined,
+    });
     const restoreTTY = terminalSize(true, 80);
-    context.mock.timers.enable({ apis: ['setInterval'] });
+    const advance = animationClock(context);
     let output = '';
     const stdout = mock.method(
         process.stdout,
@@ -259,9 +436,9 @@ test('inserts wrapped results above the retained panel and patches only live cel
             parallelIndex: 1,
             workerIndex: 1,
         });
-        context.mock.timers.tick(120);
+        advance(120);
         output = '';
-        context.mock.timers.tick(120);
+        advance(120);
         assert.doesNotMatch(output, /STABLE|COMPLETED/);
         assertRetained();
         assert.ok(output.includes('\u001b[?2026h'));
@@ -280,7 +457,7 @@ test('inserts wrapped results above the retained panel and patches only live cel
         assert.match(stripVTControlCharacters(output), /awaiting test/);
 
         output = '';
-        context.mock.timers.tick(120);
+        advance(120);
         assert.doesNotMatch(output, /STABLE|COMPLETED|awaiting test/);
         assertRetained();
         terminal.forward('complete console line\n', process.stdout);
@@ -303,7 +480,7 @@ test('inserts wrapped results above the retained panel and patches only live cel
 });
 
 test('never starts an animation in BW, CI, dumb terminals, redirected output, or when disabled', (context) => {
-    context.mock.timers.enable({ apis: ['setInterval'] });
+    const advance = animationClock(context);
     const cases: Array<{
         options: MixtapeReporterOptions;
         tty?: boolean;
@@ -336,13 +513,17 @@ test('never starts an animation in BW, CI, dumb terminals, redirected output, or
             },
         );
         const terminal = new Terminal(
-            resolveOptions({ animations: true, ...scenario.options }),
+            resolveOptions({
+                animations: true,
+                animationFps: 120,
+                ...scenario.options,
+            }),
         );
         try {
             terminal.header(2, 2);
             const header = output;
             terminal.start();
-            context.mock.timers.tick(1_000);
+            advance(1_000);
             assert.equal(output, header);
         } finally {
             terminal.stop();
@@ -442,7 +623,7 @@ test('resolves environment controls with explicit options taking precedence', ()
 test('uses a compact startup heading and clips animation to the available terminal width', (context) => {
     const restoreEnv = environment({ CI: undefined, TERM: 'xterm' });
     const restoreTTY = terminalSize(true, 32);
-    context.mock.timers.enable({ apis: ['setInterval'] });
+    animationClock(context);
     let output = '';
     const stdout = mock.method(
         process.stdout,
@@ -469,6 +650,32 @@ test('uses a compact startup heading and clips animation to the available termin
         terminal.stop();
         stdout.mock.restore();
         restoreTTY();
+        restoreEnv();
+    }
+});
+
+test('validates the animation rate and gives explicit settings precedence', () => {
+    const restoreEnv = environment({
+        PLAYWRIGHT_MIXTAPE_ANIMATION_FPS: undefined,
+    });
+    try {
+        assert.equal(resolveOptions({}).animationFps, 120);
+        assert.equal(resolveOptions({ animationFps: 1 }).animationFps, 1);
+        assert.equal(resolveOptions({ animationFps: 120 }).animationFps, 120);
+        for (const animationFps of [0, -1, 120.5, 121, Infinity, NaN, '120'])
+            assert.throws(
+                () => resolveOptions({ animationFps: animationFps as number }),
+                /animationFps/,
+            );
+        process.env.PLAYWRIGHT_MIXTAPE_ANIMATION_FPS = '120';
+        assert.equal(resolveOptions({}).animationFps, 120);
+        process.env.PLAYWRIGHT_MIXTAPE_ANIMATION_FPS = 'invalid';
+        assert.equal(resolveOptions({ animationFps: 60 }).animationFps, 60);
+        assert.throws(
+            () => resolveOptions({}),
+            /PLAYWRIGHT_MIXTAPE_ANIMATION_FPS/,
+        );
+    } finally {
         restoreEnv();
     }
 });

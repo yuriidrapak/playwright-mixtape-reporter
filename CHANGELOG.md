@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Default interactive cassette runs to a 120 fps refresh target with an optional
+  lower cap. Advance each reel in finer steps at the original 1.2 second pace.
+- Reduce render and patch work for large worker counts and preserve the compact
+  panel height when paging through a partially filled last page.
+- Add a demo frame rate option and support previewing a run with zero workers.
+
 ## 1.1.0 — 2026-12-15
 
 - Support Bun 1.4.5+ alongside Node.js with the same reporter, demo and

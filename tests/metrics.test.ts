@@ -297,7 +297,14 @@ test('keeps resource animation driven by measurements and preserves every runner
         history: [0, 10_000, 100_000, 600_000],
     };
     const first = renderWorkerPanel(run, 100, 30, 0, (value) => value, metrics);
-    const later = renderWorkerPanel(run, 100, 30, 5, (value) => value, metrics);
+    const later = renderWorkerPanel(
+        run,
+        100,
+        30,
+        600,
+        (value) => value,
+        metrics,
+    );
     assert.equal(
         first[0],
         later[0],
@@ -306,8 +313,8 @@ test('keeps resource animation driven by measurements and preserves every runner
     assert.match(first[0]!, /[█▏▎▍▌▋▊▉]/);
     assert.match(first[0]!, /[▁▂▃▄▅▆▇]/);
     assert.match(first[0]!, /↓4.00 ↑0.80 Mbit\/s/);
-    const pages = [0, 16].map((frame) =>
-        renderWorkerPanel(run, 32, 8, frame, (value) => value, metrics),
+    const pages = [0, 1920].map((elapsedMs) =>
+        renderWorkerPanel(run, 32, 8, elapsedMs, (value) => value, metrics),
     );
     assert.equal(pages.flat().join('\n').match(/⟦.-.⟧/g)?.length, 10);
     for (const page of pages) {
