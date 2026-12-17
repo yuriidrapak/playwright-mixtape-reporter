@@ -68,10 +68,11 @@ async function assertProcessStopped(processId: number): Promise<void> {
                 // An exited orphan can remain a zombie until its parent reaps it.
                 if (state[1] === 'Z') return;
             } catch (error) {
+                // A process can exit after /proc opens its stat file but before reading it.
                 if (
                     error instanceof Error &&
                     'code' in error &&
-                    error.code === 'ENOENT'
+                    (error.code === 'ENOENT' || error.code === 'ESRCH')
                 )
                     return;
                 throw error;

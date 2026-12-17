@@ -72,7 +72,14 @@ async function assertStopped(pid: number): Promise<void> {
                 );
                 if (state[1] === 'Z') return;
             } catch (error) {
-                if (missing(error)) return;
+                // A process can exit after /proc opens its stat file but before reading it.
+                if (
+                    missing(error) ||
+                    (error instanceof Error &&
+                        'code' in error &&
+                        error.code === 'ESRCH')
+                )
+                    return;
                 throw error;
             }
         }
