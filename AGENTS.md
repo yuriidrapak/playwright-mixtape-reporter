@@ -114,8 +114,9 @@ dependency behavior. User instructions define the authorized scope.
 
 ## Performance and maintainability
 
-- Keep one unreferenced 120 ms display timer; patch changed cells and skip frames
-  under stdout backpressure. Do not add synchronous I/O to animation ticks.
+- Keep one unreferenced display timer targeting up to 120 fps by default. Drive
+  reel rotation and compact paging by elapsed time. Patch changed cells and skip
+  frames under stdout backpressure. Do not add synchronous I/O to animation ticks.
 - Poll optional metrics about once per second; retain the 16-read concurrency
   and 4 KiB snapshot limits. Do not consume HTTP bodies or accumulate unbounded
   request history. Remove listeners and timers idempotently.

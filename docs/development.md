@@ -160,9 +160,11 @@ Claim stdin only for an available interactive TTY. Release listeners/raw mode on
 exit; selection follows logical slots, completed titles clear and display hold
 pauses redraws while tests continue. Keep space for scrollback insertion.
 
-Retain one unreferenced 120 ms display timer, skip frames under backpressure and
-pause while a forwarded log line is incomplete. Stop animation and restore the
-cursor before the final summary and reporter exit.
+Retain one unreferenced display timer targeting 120 fps by default. Use
+monotonic deadlines and skip expired frames, frames under backpressure, and
+frames during incomplete forwarded log lines. Drive reel and page motion by
+elapsed time. Stop animation and restore the cursor before the final summary and
+reporter exit.
 
 Oxlint and Oxfmt use the committed `.oxlintrc.json` and `.oxfmtrc.json` configurations:
 
@@ -181,8 +183,9 @@ The workspace recommends the official Oxc VS Code extension for format-on-save
 and lint fixes on explicit saves. CLI checks use the same committed configuration.
 
 Keep lint at zero warnings. Update usage and
-meaningful regressions for observable changes. Preview six and ten workers,
-resize the terminal and verify scrollback/cursor cleanup after rendering changes.
+meaningful regressions for observable changes. Preview six, ten and 64 workers
+at the default rate and with a lower cap such as `--fps=30`. Resize the terminal
+and verify scrollback and cursor cleanup after rendering changes.
 Compare benchmarks on the same machine/runtime; synthetic render/diff cost
 excludes terminal I/O, test execution and optional metrics sampling.
 

@@ -17,6 +17,7 @@ const { values } = parseArgs({
         'color-mode': { type: 'string', default: 'auto' },
         ai: { type: 'boolean', default: false },
         speed: { type: 'string', default: '1' },
+        fps: { type: 'string' },
     },
 });
 const workers = Number(values.workers);
@@ -53,6 +54,7 @@ const tests: TestCase[] = cases.map(({ project, title, outcome }) => {
 const reporter = new MixtapeReporter({
     title: 'DEMO / simulated test events',
     animations: true,
+    ...(values.fps === undefined ? {} : { animationFps: Number(values.fps) }),
     colorMode,
     outputFile: false,
     ...(values.ai

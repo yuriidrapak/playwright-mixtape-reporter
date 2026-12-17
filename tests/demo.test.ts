@@ -70,6 +70,7 @@ test(
             '--workers=2',
             '--ai',
             '--color-mode=bw',
+            '--fps=120',
         ]);
         assert.equal(code, 0, output);
         assert.match(output, /RUN PASSED/);
@@ -82,15 +83,31 @@ test(
     },
 );
 
+test('can preview a run with zero workers at 120 fps', async () => {
+    const { code, output } = await run([
+        '--workers=0',
+        '--fps=120',
+        '--color-mode=bw',
+    ]);
+    assert.equal(code, 0, output);
+    assert.match(output, /Running 0 tests on 0 workers/);
+    assert.match(output, /Pass rate: 0\/0 \(0\.0%\)/);
+    assert.doesNotMatch(output, /NaN|Infinity/);
+    assert.equal(output.includes('\u001b'), false);
+});
+
 test('demo rejects impossible failure scenarios and invalid options before starting', async () => {
     for (const args of [
         ['--workers=1', '--scenario=failed'],
         ['--scenario=invalid'],
-        ['--workers=0'],
+        ['--workers=-1'],
+        ['--workers=65'],
         ['--color-mode=invalid'],
         ['--speed=0'],
         ['--speed=Infinity'],
         ['--speed=9'],
+        ['--fps=0'],
+        ['--fps=121'],
     ]) {
         const { code, output } = await run(args);
         assert.notEqual(code, 0);
@@ -99,6 +116,11 @@ test('demo rejects impossible failure scenarios and invalid options before start
 });
 
 test('demo journeys have distinct names, varied runtimes and honest outcomes at every deck size', () => {
+    assert.deepEqual(createDemoCases(0, 'passed'), []);
+    assert.throws(
+        () => createDemoCases(0, 'failed'),
+        /requires at least two workers/,
+    );
     for (let workers = 1; workers <= 64; workers++) {
         for (const scenario of ['passed', 'failed'] as const) {
             if (scenario === 'failed' && workers === 1) continue;

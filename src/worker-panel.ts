@@ -13,8 +13,27 @@ import { renderStatusHeader, clock } from './status-header.ts';
 import type { PanelView } from './controls.ts';
 
 type Paint = (value: string, tone: Tone) => string;
-const reels = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+// Braille dot masks in clockwise order. Add the leading dot before dropping
+// the trailing one so each step changes a single dot.
+const reelDots = [0x01, 0x08, 0x10, 0x20, 0x80, 0x40, 0x04, 0x02];
+const reelGlyphs = reelDots.flatMap((dot, index) => {
+    const arc =
+        dot |
+        reelDots[(index + 1) % reelDots.length]! |
+        reelDots[(index + 2) % reelDots.length]!;
+    const leadingDot = reelDots[(index + 3) % reelDots.length]!;
+    return [
+        String.fromCodePoint(0x2800 | arc),
+        String.fromCodePoint(0x2800 | arc | leadingDot),
+    ];
+});
+const reelCycleMs = 1200;
+const reelStepMs = reelCycleMs / reelGlyphs.length;
+// Stagger the reels by half a step to spread their updates across the turn.
+const rightReelOffsetMs = 4.5 * reelStepMs;
+const slotOffsetMs = 240;
 const tapeWidth = 5;
+const pageDurationMs = 1920;
 const attemptHeading = 'ATTEMPT';
 const counterTones: Record<string, Tone> = {
     PASS: 'green',
@@ -24,12 +43,14 @@ const counterTones: Record<string, Tone> = {
     RETRIES: 'amber',
 };
 
-function cassette(runner: Runner, frame: number): string {
-    const position = (frame + runner.slot * 2) % reels.length;
-    const running = runner.phase === 'running';
-    const left = running ? reels[position]! : '○';
-    const right = running ? reels[(position + 3) % reels.length]! : '○';
-    return `⟦${left}-${right}⟧`;
+function cassette(runner: Runner, elapsedMs: number): string {
+    if (runner.phase !== 'running') return '⟦○-○⟧';
+    const phase = (elapsedMs + runner.slot * slotOffsetMs) % reelCycleMs;
+    const left = Math.floor(phase / reelStepMs);
+    const right =
+        Math.floor((phase + rightReelOffsetMs) / reelStepMs) %
+        reelGlyphs.length;
+    return `⟦${reelGlyphs[left]!}-${reelGlyphs[right]!}⟧`;
 }
 
 function attempt(runner: Runner): string {
@@ -58,15 +79,14 @@ function lane(
     run: LiveRun,
     runner: Runner,
     width: number,
-    frame: number,
+    elapsedMs: number,
     attemptWidth: number,
     paint: Paint,
 ): string {
     const phase = runner.phase;
     const running = phase === 'running';
     const elapsed = running ? clock(run.elapsedFor(runner)) : '--:--';
-    const tape = cassette(runner, frame);
-    const label = `${tape} ${elapsed} `;
+    const tape = cassette(runner, elapsedMs);
     const title =
         running && runner.test?.title
             ? singleLine(runner.test.title)
@@ -75,7 +95,11 @@ function lane(
               : 'awaiting test';
     const room = Math.max(
         0,
-        width - displayWidth(label) - (attemptWidth ? attemptWidth + 1 : 0),
+        width -
+            tapeWidth -
+            elapsed.length -
+            2 -
+            (attemptWidth ? attemptWidth + 1 : 0),
     );
     const clipped = truncateCells(title, room);
     return (
@@ -97,7 +121,7 @@ export function renderWorkerPanel(
     run: LiveRun,
     columns: number,
     terminalRows: number,
-    frame: number,
+    elapsedMs: number,
     paint: Paint,
     metrics?: ResourceDisplay | null,
     view?: PanelView,
@@ -159,16 +183,6 @@ export function renderWorkerPanel(
     const detailRows = detail.length ? detail.length + 1 : 0;
     const compact =
         inner < 44 || run.runners.length + 4 + detailRows > availableRows;
-    let attemptWidth = run.retries ? attemptHeading.length : 0;
-    for (const runner of run.runners) {
-        const label = attempt(runner);
-        if (label)
-            attemptWidth = Math.max(
-                attemptWidth,
-                attemptHeading.length,
-                label.length,
-            );
-    }
     const rows: string[] = [];
     const edge = (
         left: string,
@@ -201,13 +215,14 @@ export function renderWorkerPanel(
     const perRow = Math.max(1, Math.floor(inner / chipWidth));
     const visibleRows = Math.max(0, availableRows - 3 - detailRows);
     const pageSize = Math.max(1, visibleRows * perRow);
-    const pages = compact
-        ? Math.max(1, Math.ceil(run.runners.length / pageSize))
-        : 1;
+    const pages =
+        compact && visibleRows > 0
+            ? Math.max(1, Math.ceil(run.runners.length / pageSize))
+            : 1;
     const page =
         selected !== null && selected !== undefined
             ? Math.min(pages - 1, Math.floor(selected / pageSize))
-            : Math.floor(frame / 16) % pages;
+            : Math.floor(elapsedMs / pageDurationMs) % pages;
     const pageLabel = pages > 1 ? `  PAGE ${page + 1}/${pages}` : '';
     rows.push(
         edge(
@@ -219,19 +234,19 @@ export function renderWorkerPanel(
         ),
     );
     if (compact) {
-        let chipRows = 0;
-        for (
-            let index = page * pageSize;
-            index < run.runners.length && chipRows < visibleRows;
-            index += perRow, chipRows++
-        ) {
+        const chipRows = Math.min(
+            visibleRows,
+            Math.ceil(run.runners.length / perRow),
+        );
+        for (let rowIndex = 0; rowIndex < chipRows; rowIndex++) {
+            const index = page * pageSize + rowIndex * perRow;
             const chips = run.runners
                 .slice(index, index + perRow)
                 .map((runner) => {
                     return (
                         (runner.slot === selected ? paint('›', 'teal') : ' ') +
                         paint(
-                            cassette(runner, frame).padEnd(chipWidth - 1),
+                            cassette(runner, elapsedMs).padEnd(chipWidth - 1),
                             tone(runner.phase),
                         )
                     );
@@ -239,7 +254,17 @@ export function renderWorkerPanel(
                 .join('');
             rows.push(row(chips.trimEnd()));
         }
-    } else {
+    } else if (run.runners.length) {
+        let attemptWidth = run.retries ? attemptHeading.length : 0;
+        for (const runner of run.runners) {
+            const label = attempt(runner);
+            if (label)
+                attemptWidth = Math.max(
+                    attemptWidth,
+                    attemptHeading.length,
+                    label.length,
+                );
+        }
         const prefix = `${' '.repeat(tapeWidth)} ${'TIME'.padEnd(5)} `;
         const suffix = attemptWidth
             ? ` ${attemptHeading.padStart(attemptWidth)}`
@@ -250,7 +275,7 @@ export function renderWorkerPanel(
         for (const runner of run.runners)
             rows.push(
                 row(
-                    lane(run, runner, inner, frame, attemptWidth, paint),
+                    lane(run, runner, inner, elapsedMs, attemptWidth, paint),
                     runner.slot === selected,
                 ),
             );

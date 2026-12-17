@@ -1,11 +1,14 @@
 import { stripVTControlCharacters } from 'node:util';
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const printableAscii = /^[\x20-\x7e]*$/;
 // Preserve our zero-width SGR color spans when splitting a long word.
 // oxlint-disable-next-line no-control-regex -- ANSI SGR sequences are layout metadata.
 const sgr = /(\u001b\[[\d;]*m)/g;
 
 function cellWidth(grapheme: string): number {
+    const point = grapheme.codePointAt(0) ?? 0;
+    if (grapheme.length === 1 && point >= 0x20 && point <= 0x7e) return 1;
     if (/^[\p{Mark}\p{Default_Ignorable_Code_Point}]+$/u.test(grapheme))
         return 0;
     if (
@@ -15,7 +18,6 @@ function cellWidth(grapheme: string): number {
             /\p{Emoji_Presentation}/u.test(grapheme))
     )
         return 2;
-    const point = grapheme.codePointAt(0) ?? 0;
     // Wide/fullwidth terminal cells; ambiguous characters use the usual narrow width.
     const wide =
         point >= 0x1100 &&
@@ -37,7 +39,7 @@ function cellWidth(grapheme: string): number {
 
 export function displayWidth(value: string): number {
     const plain = stripVTControlCharacters(value);
-    if (/^[\x20-\x7e]*$/.test(plain)) return plain.length;
+    if (printableAscii.test(plain)) return plain.length;
     let width = 0;
     for (const { segment } of graphemes.segment(plain))
         width += cellWidth(segment);
@@ -149,8 +151,12 @@ function styledCells(value: string): StyledCell[] {
                 part === '\u001b[0m' || part === '\u001b[m' ? '' : style + part;
             continue;
         }
-        for (const { segment } of graphemes.segment(part))
-            cells.push({ text: segment, style, width: cellWidth(segment) });
+        if (printableAscii.test(part)) {
+            for (const text of part) cells.push({ text, style, width: 1 });
+        } else {
+            for (const { segment } of graphemes.segment(part))
+                cells.push({ text: segment, style, width: cellWidth(segment) });
+        }
     }
     return cells;
 }
@@ -190,7 +196,8 @@ export function linePatch(
     let text = '\u001b[0m';
     let style = '';
     let width = 0;
-    for (const cell of next.slice(start, endAfter)) {
+    for (let index = start; index < endAfter; index++) {
+        const cell = next[index]!;
         if (cell.style !== style) {
             text += '\u001b[0m' + cell.style;
             style = cell.style;
@@ -198,9 +205,9 @@ export function linePatch(
         text += cell.text;
         width += cell.width;
     }
-    const oldWidth = previous
-        .slice(start, endBefore)
-        .reduce((total, cell) => total + cell.width, 0);
+    let oldWidth = 0;
+    for (let index = start; index < endBefore; index++)
+        oldWidth += previous[index]!.width;
     return {
         column,
         text: text + '\u001b[0m' + ' '.repeat(Math.max(0, oldWidth - width)),

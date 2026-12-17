@@ -48,14 +48,14 @@ export class Terminal {
         NodeJS.WriteStream,
         OutputSanitizer
     >();
-    private timer: ReturnType<typeof setInterval> | undefined;
+    private timer: ReturnType<typeof setTimeout> | undefined;
     private liveRows = 0;
     private previousFrame: string[] = [];
     private frameColumns = 0;
     private frameRows = 0;
     private cursorHidden = false;
     private atLineStart = true;
-    private frame = 0;
+    private animationElapsedMs = 0;
     private readonly run = new LiveRun();
     private readonly metrics = new MetricsMonitor();
     private readonly resourceAnimation = new ResourceAnimation();
@@ -171,14 +171,16 @@ export class Terminal {
     }
 
     start(): void {
-        if (!this.options.animations || this.timer) return;
+        if (!this.options.animations || this.timer || !this.run.total) return;
         if (this.options.showMetrics) this.metrics.start();
         if (this.options.interactive) this.controls.start();
         this.cursorHidden = true;
         process.stdout.write('\u001b[?25l');
-        this.timer = setInterval(() => this.draw(), 120);
-        this.timer.unref?.();
-        this.draw();
+        const now = performance.now();
+        this.metricsPolledAt = now;
+        this.animationElapsedMs = 0;
+        this.scheduleFrame(now, 1, now);
+        this.draw(now, 0);
     }
 
     beginTest(test: WorkerTest, result: WorkerResult): void {
@@ -191,7 +193,7 @@ export class Terminal {
     }
 
     stop(): void {
-        if (this.timer) clearInterval(this.timer);
+        if (this.timer) clearTimeout(this.timer);
         this.timer = undefined;
         this.controls.stop();
         this.outputFilters.clear();
@@ -323,7 +325,7 @@ export class Terminal {
             this.run,
             columns,
             terminalRows,
-            this.frame,
+            this.animationElapsedMs,
             (value, tone) => this.paint(value, tone),
             this.options.showMetrics
                 ? this.resourceAnimation.next(
@@ -367,22 +369,42 @@ export class Terminal {
         return block ? block + '\r' : '';
     }
 
-    private draw(): void {
+    private scheduleFrame(startedAt: number, index: number, now: number): void {
+        const fps = this.options.animationFps;
+        const delay = Math.max(
+            1,
+            Math.ceil((index * 1000) / fps - (now - startedAt)),
+        );
+        const timer = setTimeout(() => {
+            const frameAt = performance.now();
+            this.draw(frameAt, frameAt - startedAt);
+            if (this.timer !== timer) return;
+            // Keep fractional deadlines anchored to the start and skip slots
+            // missed while rendering or while the event loop was busy.
+            const finishedAt = performance.now();
+            const next = Math.max(
+                index + 1,
+                Math.floor(((finishedAt - startedAt) * fps) / 1000) + 1,
+            );
+            this.scheduleFrame(startedAt, next, finishedAt);
+        }, delay);
+        this.timer = timer;
+        timer.unref?.();
+    }
+
+    private draw(now: number, animationElapsedMs: number): void {
         if (
             !this.atLineStart ||
             process.stdout.destroyed ||
             process.stdout.writableNeedDrain
         )
             return;
-        if (
-            this.options.showMetrics &&
-            performance.now() - this.metricsPolledAt >= 1000
-        ) {
-            this.metricsPolledAt = performance.now();
+        if (this.options.showMetrics && now - this.metricsPolledAt >= 1000) {
+            this.metricsPolledAt = now;
             void this.metrics.poll();
         }
         if (this.controls.view.held) return;
-        this.frame++;
+        this.animationElapsedMs = animationElapsedMs;
         this.flush(this.frameSequence());
     }
 }
