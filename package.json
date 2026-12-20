@@ -70,9 +70,9 @@
     "@playwright/test": ">=1.64.1 <2"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.2",
-    "@types/node": "26.6.6",
-    "@types/vscode": "1.146.0",
+    "@playwright/test": "1.66.0",
+    "@types/node": "26.6.12",
+    "@types/vscode": "1.150.0",
     "oxfmt": "0.82.0",
     "oxlint": "1.97.0",
     "typescript": "7.0.2"
